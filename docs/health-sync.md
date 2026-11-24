@@ -83,6 +83,7 @@ history; it sends one HealthKit-deduplicated total per day.
 | First sync: whole history, one POST | Last 90 days, 1000 records per batch |
 | Backfill chunks split days mid-way | Chunk edges on local midnight |
 | Oldest failed batch retried first; one corrupt row blocks all | Fewest-attempts first; corrupt rows skipped |
+| Read-only | Optionally writes the weights told to Edith (below); nothing else |
 
 ## Reading the data
 
@@ -152,6 +153,47 @@ instead of under half of one.
 
 Known gap: percentage types (body fat, blood oxygen) may arrive as 0–1
 fractions labelled `percent`. Check the first real rows before trusting them.
+
+## Weight told to Edith → Apple Health
+
+The one thing that flows the other way. A weight logged with `log_measurement`
+is offered to the phone, which saves it as a HealthKit Weight sample:
+
+```
+Edith ── log_measurement ──► public.events  (measurement:weight:<day>)
+phone ── POST …/healthsync/api/apple-health/writeback/pull  {enable}  ──► health_writeback_pull
+      ◄─ [{event_id, upsert|delete, kg, occurred_at, version}]
+phone saves to HealthKit: sync identifier daybook.weight.<event_id>, version
+phone ── POST …/healthsync/api/apple-health/writeback/ack            ──► health_writeback_ack
+```
+
+Same token, same function as the upload. The rules are in the header of
+`supabase/migrations/0034_health_weight_writeback.sql`; in short:
+
+- **Off until the phone turns it on**, after HealthKit has granted write access
+  to Weight. Only weights *created after* that moment, and dated in the last 30
+  days, are offered. Turning it off and on again restarts from that moment.
+- **Retryable and idempotent.** An item is offered until acked. The phone checks
+  for its own sample at that version before saving, so a lost ack never makes a
+  second sample. A correction comes with a higher version and replaces the
+  sample; a dismissed or deleted event removes it.
+- **No echo.** The upload path drops any sample carrying a `daybook.weight.*`
+  sync identifier (and the app skips them too), since the ledger already has it.
+- **When it runs:** every time HealthSync opens with the phone unlocked; a
+  best-effort hourly background refresh that iOS may run late or never; and
+  the "Write Daybook weights now" button. It is not a push.
+
+To turn it on: apply `0034_health_weight_writeback.sql`, redeploy the
+function (`npx supabase functions deploy healthsync --no-verify-jwt`), install
+the app build with the feature, then Settings → "Save Daybook weights to Apple
+Health" → allow Weight.
+
+What was written and acked, newest first:
+
+```sql
+select event_id, action, kg, occurred_at, sync_version, acked_at
+  from health.writeback_deliveries order by acked_at desc limit 20;
+```
 
 ## Cutting a phone off
 

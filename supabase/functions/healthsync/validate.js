@@ -152,6 +152,73 @@ export function validatePayload(input) {
   };
 }
 
+// ── Weight write-back (0034_health_weight_writeback.sql) ──────────────────
+//
+// The phone saves Daybook weights into HealthKit with this sync identifier
+// prefix. Its own reverse sync then reads those samples back; they are the
+// ledger's weights already, so the upload path drops them instead of storing
+// a second copy of every reading.
+export const WRITEBACK_SYNC_PREFIX = 'daybook.weight.';
+export const WRITEBACK_LIMITS = Object.freeze({
+  acks: 200,
+  minKg: 25,
+  maxKg: 400,
+  pullItems: 200,
+});
+
+/** True when a metric is a Daybook weight the phone wrote into HealthKit. */
+export function isWritebackEcho(metric) {
+  const id = metric?.metadata?.HKMetadataKeySyncIdentifier;
+  return typeof id === 'string' && id.startsWith(WRITEBACK_SYNC_PREFIX);
+}
+
+/** The validated payload without write-back echoes, and how many were dropped. */
+export function dropWritebackEchoes(payload) {
+  const metrics = payload.metrics.filter((m) => !isWritebackEcho(m));
+  return { payload: { ...payload, metrics }, dropped: payload.metrics.length - metrics.length };
+}
+
+/** Body of POST /api/apple-health/writeback/pull. An empty body is allowed. */
+export function validateWritebackPull(input) {
+  const p = input === undefined || input === null ? {} : object(input, 'body');
+  if (p.enable !== undefined && typeof p.enable !== 'boolean') fail('enable', 'must be a boolean');
+  let limit = 50;
+  if (p.limit !== undefined) {
+    if (!Number.isInteger(p.limit) || p.limit < 1 || p.limit > WRITEBACK_LIMITS.pullItems) {
+      fail('limit', `must be an integer from 1 to ${WRITEBACK_LIMITS.pullItems}`);
+    }
+    limit = p.limit;
+  }
+  return { enable: p.enable === true, limit };
+}
+
+/** Body of POST /api/apple-health/writeback/ack. */
+export function validateWritebackAck(input) {
+  const p = object(input, 'body');
+  const acks = list(p.acks, 'acks');
+  if (acks.length > WRITEBACK_LIMITS.acks) fail('acks', `more than ${WRITEBACK_LIMITS.acks}`);
+  return {
+    acks: acks.map((raw, i) => {
+      const path = `acks[${i}]`;
+      const a = object(raw, path);
+      const eventId = text(a.event_id, `${path}.event_id`, { max: 36 });
+      if (!UUID.test(eventId)) fail(`${path}.event_id`, 'must be a UUID');
+      if (a.action !== 'upsert' && a.action !== 'delete') fail(`${path}.action`, "must be 'upsert' or 'delete'");
+      if (!Number.isSafeInteger(a.version) || a.version < 1) fail(`${path}.version`, 'must be a positive integer');
+      const out = { event_id: eventId.toLowerCase(), action: a.action, version: a.version };
+      if (a.action === 'upsert') {
+        const kg = number(a.kg, `${path}.kg`);
+        if (kg < WRITEBACK_LIMITS.minKg || kg > WRITEBACK_LIMITS.maxKg) {
+          fail(`${path}.kg`, `must be between ${WRITEBACK_LIMITS.minKg} and ${WRITEBACK_LIMITS.maxKg}`);
+        }
+        out.kg = kg;
+        out.occurred_at = instant(a.occurred_at, `${path}.occurred_at`);
+      }
+      return out;
+    }),
+  };
+}
+
 /** `Authorization: Bearer <token>` → token, or null. */
 export function bearerToken(header) {
   if (typeof header !== 'string') return null;

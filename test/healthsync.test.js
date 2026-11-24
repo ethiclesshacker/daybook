@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   validatePayload, bearerToken, routePath, ValidationError, LIMITS,
+  isWritebackEcho, dropWritebackEchoes, validateWritebackPull, validateWritebackAck,
+  WRITEBACK_SYNC_PREFIX, WRITEBACK_LIMITS,
 } from '../supabase/functions/healthsync/validate.js';
 
 const metric = (over = {}) => ({
@@ -114,4 +116,63 @@ test('routePath strips the gateway prefix and nothing else', () => {
   assert.equal(routePath('/healthsync'), '/');
   assert.equal(routePath('/healthsyncevil/api'), '/healthsyncevil/api');
   assert.equal(routePath('/api/apple-health/sync'), '/api/apple-health/sync');
+});
+
+// ── Weight write-back ────────────────────────────────────────────────────
+
+const EVENT = '0b5e3f0c-8f0a-4c33-9d7e-2f1f0d7e9a11'; // fake
+const ack = (over = {}) => ({
+  event_id: EVENT, action: 'upsert', version: 1764000000000, kg: 81.4,
+  occurred_at: '2026-11-24T02:30:00.000Z', ...over,
+});
+const ackRejects = (input, pattern) =>
+  assert.throws(() => validateWritebackAck(input), (e) => e instanceof ValidationError && pattern.test(e.message));
+
+test('a write-back echo is recognised by its sync identifier, nothing else', () => {
+  assert.equal(isWritebackEcho(metric({ type: 'body_mass', metadata: { HKMetadataKeySyncIdentifier: `${WRITEBACK_SYNC_PREFIX}${EVENT}` } })), true);
+  assert.equal(isWritebackEcho(metric({ type: 'body_mass', metadata: { HKMetadataKeySyncIdentifier: 'withings.123' } })), false);
+  assert.equal(isWritebackEcho(metric({ type: 'body_mass', metadata: {} })), false);
+  assert.equal(isWritebackEcho(metric({ type: 'body_mass', metadata: { note: 'daybook.weight.x' } })), false);
+});
+
+test('echoes are dropped from an upload; every other sample and all deletions stay', () => {
+  const echo = metric({ id: 'healthkit:ECHO', type: 'body_mass', value: 81.4, unit: 'kg',
+    metadata: { HKMetadataKeySyncIdentifier: `daybook.weight.${EVENT}`, HKMetadataKeySyncVersion: '2' } });
+  const scale = metric({ id: 'healthkit:SCALE', type: 'body_mass', value: 81.9, unit: 'kg', metadata: {} });
+  const clean = validatePayload(payload({ metrics: [metric(), echo, scale] }));
+  const { payload: out, dropped } = dropWritebackEchoes(clean);
+  assert.equal(dropped, 1);
+  assert.deepEqual(out.metrics.map((m) => m.id), ['healthkit:0F3A', 'healthkit:SCALE']);
+  assert.equal(out.workouts.length, 1);
+  assert.equal(out.deletions.length, 1);
+  assert.equal(clean.metrics.length, 3, 'the input is not mutated');
+});
+
+test('pull body: empty is allowed, enable must be boolean, limit is bounded', () => {
+  assert.deepEqual(validateWritebackPull(undefined), { enable: false, limit: 50 });
+  assert.deepEqual(validateWritebackPull({ enable: true, limit: 10 }), { enable: true, limit: 10 });
+  assert.throws(() => validateWritebackPull({ enable: 'yes' }), /enable/);
+  assert.throws(() => validateWritebackPull({ limit: 0 }), /limit/);
+  assert.throws(() => validateWritebackPull({ limit: WRITEBACK_LIMITS.pullItems + 1 }), /limit/);
+  assert.throws(() => validateWritebackPull([]), /body/);
+});
+
+test('ack: a well-formed upsert and delete pass, unknown fields do not survive', () => {
+  const out = validateWritebackAck({ acks: [ack({ user_id: 'someone-else' }), { event_id: EVENT.toUpperCase(), action: 'delete', version: 3 }] });
+  assert.deepEqual(out.acks[0], { event_id: EVENT, action: 'upsert', version: 1764000000000, kg: 81.4, occurred_at: '2026-11-24T02:30:00.000Z' });
+  assert.deepEqual(out.acks[1], { event_id: EVENT, action: 'delete', version: 3 });
+});
+
+test('ack: kg is finite and in range, timestamps parse, ids are uuids, versions are positive integers', () => {
+  ackRejects({ acks: [ack({ kg: NaN })] }, /kg/);
+  ackRejects({ acks: [ack({ kg: '81.4' })] }, /kg/);
+  ackRejects({ acks: [ack({ kg: 884 })] }, /between 25 and 400/);
+  ackRejects({ acks: [ack({ kg: 8.8 })] }, /between 25 and 400/);
+  ackRejects({ acks: [ack({ occurred_at: 'this morning' })] }, /occurred_at/);
+  ackRejects({ acks: [ack({ event_id: 'measurement:weight:2026-11-24' })] }, /UUID/);
+  ackRejects({ acks: [ack({ version: 0 })] }, /version/);
+  ackRejects({ acks: [ack({ version: 1.5 })] }, /version/);
+  ackRejects({ acks: [ack({ action: 'replace' })] }, /action/);
+  ackRejects({ acks: Array.from({ length: WRITEBACK_LIMITS.acks + 1 }, () => ack()) }, /more than/);
+  ackRejects(null, /body/);
 });
