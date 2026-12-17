@@ -142,7 +142,7 @@ export function applySecondLook(extraction, verdict, message, { selfIdentifiers 
   const note = (field, from, to) => { changed[field] = { from: from ?? null, to }; };
 
   if (verdict.amount_is_right === false) {
-    // "₹179" against "Total paid - ₹178.82" is rounding in a title, not doubt.
+    // "₹100" against "Total paid - ₹99.82" is rounding in a title, not doubt.
     const stated = parseAmounts(verdict.evidence).map(a => a.amount);
     const held = extraction.data?.amount;
     if (Number.isFinite(held) && stated.length && !stated.some(n => Math.abs(n - held) < 1)) {

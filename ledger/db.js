@@ -186,7 +186,7 @@ export async function foodMerchants(userId, limit = 500) {
 /**
  * The category you keep giving a merchant, as normalized name → category.
  *
- * Correcting one Claude charge to "work" said nothing about the next one, which
+ * Correcting one charge to "work" said nothing about the next one, which
  * arrived as "subscriptions" again. Two corrections that agree are a habit; one
  * may be a one-off, and two that differ mean it depends.
  */

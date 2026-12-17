@@ -127,8 +127,8 @@ const MONEY = /(₹|rs\.?|inr|usd|\$|eur|€|gbp|£)\s*\d/i;
 
 /**
  * The bank saying a payment did *not* go through. SBI's "Transaction of
- * Rs.124,910.00 … has been declined" has an amount, a card and a merchant, and
- * was read as a ₹1.24 lakh purchase. Tied to the transaction, so a receipt
+ * Rs.12,345.00 … has been declined" has an amount, a card and a merchant, and
+ * was read as a purchase. Tied to the transaction, so a receipt
  * that mentions declines in its small print is not caught.
  */
 function isDeclined(subject, text) {
@@ -775,8 +775,8 @@ const MOVEMENT = /\b(debited|credited|spent|withdrawn|purchase|paid|transferred)
 /**
  * What a cinema ticket says about the show itself, as opposed to the sale.
  *
- *   District:    "Date & Time\n\nThur, 17 December 2026 | 6:30 AM\n\nTheatre\n\nPVR …"
- *   BookMyShow:  "09:55pm | Tue, 10 Nov, 2026 INOX: Hiland Park(SCREEN 4)"
+ *   District:    "Date & Time\n\nSat, 5 December 2026 | 6:30 PM\n\nTheatre\n\nPVR …"
+ *   BookMyShow:  "09:55pm | Tue, 12 Nov, 2026 INOX: Example Park(SCREEN 4)"
  *
  * Every field is null when the mail does not say it in a shape this knows.
  */
@@ -784,7 +784,7 @@ export function parseShow(message, ctx = {}) {
   const subject = message?.subject || '';
   const text = String(message?.text || '').replace(/\r/g, '');
 
-  // "Your movie ticket for Avengers: Doomsday is confirmed" → the film. Up to
+  // "Your movie ticket for Example: The Film is confirmed" → the film. Up to
   // the verb, not the first full stop: "Dr. Strange" is one name.
   const named = subject.match(/\b(?:tickets?|booking)\s+(?:for|to)\s+(.{2,80}?)\s+(?:is|are)\s+(?:confirmed|booked)\b/i)
              || subject.match(/\b(?:tickets?|booking)\s+(?:for|to)\s+(.{2,60}?)(?=\s*(?:[,.!|]|is\b|are\b|$))/i);
@@ -810,7 +810,7 @@ export function parseShow(message, ctx = {}) {
   return {
     title: named ? named[1].trim() : listed ? listed[1].replace(/\s*\(.*$/, '').trim() || null : null,
     at: date && time ? zonedISO({ ...date, ...time }, ctx.timeZone || DEFAULT_TIME_ZONE) : null,
-    // "PVR Bhartiya Mall Of Bengaluru, Bhartiya City Mall, Bengaluru": the
+    // "PVR Example Mall, Example Road, Pune": the
     // first part is the cinema; the rest is how to find it.
     venue: theatre ? theatre[1].split(',')[0].trim() : null,
     seats: seats ? seats[1].trim() : null,
@@ -1639,8 +1639,8 @@ const SENDER_RULES = [
  * pockets; the spends were counted when the card alerts arrived.
  *
  * The card's own side says it too: slice's "We've received your repayment of
- * ₹4,819.33 … successfully credited to your card account" was filed as income,
- * and HSBC's "your payment of INR 9,553.07 for your HSBC Credit Card … was
+ * ₹1,234.50 … successfully credited to your card account" was filed as income,
+ * and HSBC's "your payment of INR 2,345.60 for your HSBC Credit Card … was
  * successfully posted" as a purchase.
  */
 const CARD_BILL_TEXT = /\b(credit\s+card\s+bill\s+payment|bill\s+payment\s+successful|repayment\s+(?:is\s+)?successful|received\s+your\s+(?:credit\s+card\s+bill\s+)?(?:re)?payment|payment\s+of\s+(?:inr|rs\.?|₹)\s*[\d,.]+\s+for\s+your\s+[\w\s]{0,40}credit\s+card[^.\n]{0,60}\bposted|payment\s+of\s+\S+\s+towards\s+your\s+[\w\s]{0,40}credit\s+card|card\s+bill\s+paid)|ccbillpayment/i;

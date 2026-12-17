@@ -156,8 +156,8 @@ export async function extractWithLLM(messages, options = {}) {
 /**
  * Set aside what belongs to somebody else.
  *
- * Your inbox gets your family's mail too: a blood test booked for a parent was
- * filed under your own health. Believed only when the mail itself names that
+ * Your inbox gets your family's mail too: somebody else's appointment was
+ * filed as your own. Believed only when the mail itself names that
  * person and they are not you, and never for money that may have left your
  * account — an order in another name may still be one you paid for.
  */

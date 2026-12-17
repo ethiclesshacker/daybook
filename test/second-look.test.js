@@ -1,9 +1,10 @@
 // @ts-check
 // ======================================================
-// Entries that were wrong in December 2026, and the second look that now
+// Entries the rules used to get wrong, and the second look that now
 // re-reads what the rules make of a mail.
 //
-// The mails are the real ones, shortened, with account details changed. No
+// The mails keep the senders' wording; every name, amount, place and date is
+// made up, because this repository is public. No
 // network and no database.
 // ======================================================
 
@@ -28,14 +29,14 @@ const mail = (address, subject, text, date = '2026-12-14T10:00:00Z') => ({
 });
 const read = message => extractDeterministic(message, CTX);
 
-const TICKET = mail('noreply@district.in', 'It’s Showtime! 🎬 Your movie ticket for Avengers: Doomsday is confirmed',
+const TICKET = mail('noreply@district.in', 'It’s Showtime! 🎬 Your movie ticket for Example: The Film is confirmed',
   'Booking confirmed\n\nBooking Date : Sat, 21 November 2026, 12:02 PM\n\nOrder ID : 10000090500000\n\n'
-  + 'Avengers: Doomsday\n\nScan this QR code at venue\n\nBooking ID\n\nT0AAAAA\n\nDate & Time\n\n'
-  + 'Thur, 17 December 2026 | 6:30 AM\n\nTheatre\n\nPVR Bhartiya Mall Of Bengaluru, Bhartiya City Mall, Bengaluru\n\n'
-  + 'Seats\n\nCR - A01\n\nTotal Amount Paid\n\n₹1281.42', '2026-11-21T06:32:31Z');
+  + 'Example: The Film\n\nScan this QR code at venue\n\nBooking ID\n\nTAAAAAA\n\nDate & Time\n\n'
+  + 'Sat, 5 December 2026 | 6:30 PM\n\nTheatre\n\nPVR Example Mall, Example Road, Pune\n\n'
+  + 'Seats\n\nCR - A01\n\nTotal Amount Paid\n\n₹450.50', '2026-11-21T06:32:31Z');
 
 const CARD_ALERT = mail('alerts@hsbc.bank.in', 'Credit Card Transaction Alert',
-  'Your HSBC Credit Card xx0719 was used for a transaction of INR 954.00 at ETERNAL LIMITED on 14-DEC-2026.');
+  'Your HSBC Credit Card xx3333 was used for a transaction of INR 640.00 at ETERNAL LIMITED on 14-DEC-2026.');
 
 const verdict = (fields) => ({
   verdict: 'fix', evidence: null, type: null, subtype: null, title: null, merchant: null, category: null, place: null,
@@ -47,9 +48,9 @@ const verdict = (fields) => ({
 test('a card bill, as the card reports it, is neither income nor a purchase', () => {
   for (const [from, subject, text] of [
     ['noreply@slice.bank.in', 'Payment received for your slice credit card',
-     'We’ve received your repayment of ₹4,819.33 for the slice credit card. The amount has been successfully credited to your card account.'],
+     'We’ve received your repayment of ₹1,234.50 for the slice credit card. The amount has been successfully credited to your card account.'],
     ['hsbc@hsbc.bank.in', 'Confirmation: Credit card payment posted',
-     'We\'re pleased to confirm that your payment of INR 9,553.07 for your HSBC Credit Card ending 1111 was successfully posted to your card account on 14-DEC-2026.'],
+     'We\'re pleased to confirm that your payment of INR 2,345.60 for your HSBC Credit Card ending 1111 was successfully posted to your card account on 14-DEC-2026.'],
   ]) {
     const [e] = read(mail(from, subject, text)).extractions;
     assert.equal(`${e.type}/${e.subtype}`, 'transfer/card_bill_payment', subject);
@@ -60,7 +61,7 @@ test('a card bill, as the card reports it, is neither income nor a purchase', ()
 test('a declined payment is not a purchase', () => {
   const result = read(mail('onlinesbicard@sbicard.com', 'SBI Card : Transaction Declined',
     'This is to inform you that the below transaction was declined as you entered an Invalid PIN. '
-    + 'Transaction of Rs.124,910.00 on SBI Credit Card ending with 2222 at RELIANCE DIGITAL . has been declined.'));
+    + 'Transaction of Rs.12,345.00 on SBI Credit Card ending with 2222 at QUIETSHOP . has been declined.'));
   assert.equal(result.decision, 'reject');
   assert.deepEqual(result.extractions, []);
 });
@@ -84,15 +85,15 @@ test('full month names parse day-first', () => {
 
 test('a ticket is read for the show, not only the sale', () => {
   assert.deepEqual(parseShow(TICKET, CTX), {
-    title: 'Avengers: Doomsday', at: '2026-12-17T01:00:00.000Z',
-    venue: 'PVR Bhartiya Mall Of Bengaluru', seats: 'CR - A01',
+    title: 'Example: The Film', at: '2026-12-05T13:00:00.000Z',
+    venue: 'PVR Example Mall', seats: 'CR - A01',
   });
   const show = parseShow(mail('tickets@bookmyshow.com', 'Your Tickets',
-    'Booking ID TZAAA00 \n\n Ramayana (3D)(Hindi) (U) \n\n 09:55pm |\n Tue, 10 Nov, 2026\n INOX: Hiland Park(SCREEN 4) \n'
-    + 'Booking Date & Time\nTue, 10 Nov, 2026 |\n 08:46pm'), CTX);
-  assert.equal(show.title, 'Ramayana');
-  assert.equal(show.at, '2026-11-10T16:25:00.000Z');
-  assert.equal(show.venue, 'INOX: Hiland Park');
+    'Booking ID TZAAA00 \n\n Another Film (3D)(Hindi) (U) \n\n 09:55pm |\n Tue, 12 Nov, 2026\n INOX: Example Park(SCREEN 4) \n'
+    + 'Booking Date & Time\nTue, 12 Nov, 2026 |\n 08:46pm'), CTX);
+  assert.equal(show.title, 'Another Film');
+  assert.equal(show.at, '2026-11-12T16:25:00.000Z');
+  assert.equal(show.venue, 'INOX: Example Park');
 });
 
 test('the bill summary that says nothing no longer creates a nameless ticket', () => {
@@ -101,9 +102,9 @@ test('the bill summary that says nothing no longer creates a nameless ticket', (
 });
 
 test('a shop bill paid through District is shopping', () => {
-  const [e] = read(mail('stores@district.in', 'Your bill payment at Shoppers Stop', 'Payment success\nYou paid : ₹4,009.6')).extractions;
+  const [e] = read(mail('stores@district.in', 'Your bill payment at Quietshop', 'Payment success\nYou paid : ₹1,500.5')).extractions;
   assert.equal(e.type, 'purchase');
-  assert.equal(e.data.merchant, 'Shoppers Stop');
+  assert.equal(e.data.merchant, 'Quietshop');
 });
 
 // ── The second look ────────────────────────────────────
@@ -111,9 +112,9 @@ test('a shop bill paid through District is shopping', () => {
 test('a ticket becomes two events: the money when paid, the film when it plays', () => {
   const [booking] = read(TICKET).extractions;
   const { extraction, extra } = applySecondLook(booking, null, TICKET, { selfIdentifiers: ME });
-  assert.equal(extraction.data.amount, 1281.42);
+  assert.equal(extraction.data.amount, 450.50);
   assert.equal(extra.length, 1);
-  assert.equal(extra[0].occurred_at, '2026-12-17T01:00:00.000Z');
+  assert.equal(extra[0].occurred_at, '2026-12-05T13:00:00.000Z');
   assert.equal(extra[0].status, 'scheduled');
   assert.equal(extra[0].data.amount, undefined, 'the money is counted once');
 
@@ -141,14 +142,14 @@ test('an answer that cannot quote the mail changes nothing', () => {
 
 test('a doubted amount is asked about, never changed', () => {
   const [e] = read(CARD_ALERT).extractions;
-  const message = { ...CARD_ALERT, text: `${CARD_ALERT.text} Total paid INR 854.00` };
-  const asked = applySecondLook(e, verdict({ amount_is_right: false, evidence: 'Total paid INR 854.00' }), message);
+  const message = { ...CARD_ALERT, text: `${CARD_ALERT.text} Total paid INR 540.00` };
+  const asked = applySecondLook(e, verdict({ amount_is_right: false, evidence: 'Total paid INR 540.00' }), message);
   assert.equal(asked.outcome, 'question');
   assert.equal(asked.extraction.status, 'needs_review');
-  assert.equal(asked.extraction.data.amount, 954);
-  assert.match(asked.extraction.inference.reason, /954/);
+  assert.equal(asked.extraction.data.amount, 640);
+  assert.match(asked.extraction.inference.reason, /640/);
 
-  const rounding = applySecondLook(e, verdict({ amount_is_right: false, evidence: 'a transaction of INR 954.00' }), message);
+  const rounding = applySecondLook(e, verdict({ amount_is_right: false, evidence: 'a transaction of INR 640.00' }), message);
   assert.equal(rounding.outcome, 'ok');
 });
 
@@ -170,7 +171,7 @@ test('your own payment stays yours, whoever it was for', () => {
   assert.ok(looked.extraction);
 });
 
-test('a parent’s blood test is not your health record', () => {
+test('somebody else’s health mail is not your record', () => {
   const message = mail('no-reply@lab.example', 'Your order is confirmed', 'Hello Ravi Verma, your full body checkup is confirmed.');
   const event = { type: 'health', title: 'Full body checkup' };
   const others = (person, selves = ME) => splitByOwner([{ ...event, for_person: person }], message, selves).others.length;
@@ -183,9 +184,9 @@ test('a parent’s blood test is not your health record', () => {
 
 test('two corrections that agree are a habit', () => {
   const row = (merchant, category) => ({ type: 'purchase', data: { merchant, category } });
-  const habits = habitsFrom([row('Claude Sub', 'work'), row('Claude Sub', 'work'), row('Toyshop', 'gifts'),
+  const habits = habitsFrom([row('Quiet Sub', 'work'), row('Quiet Sub', 'work'), row('Toyshop', 'gifts'),
                              row('Amazon', 'shopping'), row('Amazon', 'gifts')]);
-  assert.deepEqual([...habits], [['claude sub', 'work']]);
+  assert.deepEqual([...habits], [['quiet sub', 'work']]);
 });
 
 // ── In the pipeline ────────────────────────────────────
@@ -205,7 +206,7 @@ const run = (messages, deps) => {
 test('when the model is down the rule’s entry is stored, on time', async () => {
   const { counters, writes } = await run([CARD_ALERT], { secondLook: async () => ({ verdicts: new Map(), calls: 1, error: 'OpenAI 500' }) });
   assert.equal(writes.length, 1);
-  assert.equal(writes[0].event.data.amount, 954);
+  assert.equal(writes[0].event.data.amount, 640);
   assert.equal(counters.unprocessed.length, 0);
   assert.equal(counters.secondLook.unchecked, 1);
 });
