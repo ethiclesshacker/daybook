@@ -183,6 +183,39 @@ export async function foodMerchants(userId, limit = 500) {
   return names;
 }
 
+/**
+ * The category you keep giving a merchant, as normalized name → category.
+ *
+ * Correcting one Claude charge to "work" said nothing about the next one, which
+ * arrived as "subscriptions" again. Two corrections that agree are a habit; one
+ * may be a one-off, and two that differ mean it depends.
+ */
+export async function categoryHabits(userId, limit = 500) {
+  const { data, error } = await db()
+    .from('events').select('type, data')
+    .eq('user_id', userId).neq('status', 'dismissed').neq('type', 'transfer')
+    .eq('inference->>category_source', 'user')
+    .order('occurred_at', { ascending: false }).limit(limit);
+  if (error) throw new Error(`categoryHabits: ${error.message}`);
+  return habitsFrom(data || []);
+}
+
+/** The counting half of categoryHabits(), apart from the query. */
+export function habitsFrom(events) {
+  const seen = new Map();
+  for (const { data } of events) {
+    const name = normalizeName(data?.merchant || data?.restaurant);
+    if (name && data.category) seen.set(name, [...(seen.get(name) || []), data.category]);
+  }
+  const habits = new Map();
+  for (const [name, choices] of seen) {
+    if (choices.length >= 2 && choices.every(c => c === choices[0]) && !['other', 'income', 'transfer'].includes(choices[0])) {
+      habits.set(name, choices[0]);
+    }
+  }
+  return habits;
+}
+
 /** One user setting, with the same defaults the SQL layer uses. */
 export async function setting(userId, key, fallback) {
   const { data, error } = await db()

@@ -49,6 +49,8 @@ function fakeDb() {
     deps: {
       setting: async (_u, _k, fallback) => fallback,
       foodMerchants: async () => new Set(),
+      categoryHabits: async () => new Map(),
+      secondLook: async () => ({ verdicts: new Map(), calls: 0 }),
       fingerprintStats: async () => ({}),
       ingestEvent: async (_u, payload) => {
         writes.push(payload);

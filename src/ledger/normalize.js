@@ -83,8 +83,17 @@ const ALIASES = [
   // "Tata 1Mg Healthca" is the statement's truncation of Tata 1mg Healthcare.
   { match: ['tata 1mg', '1mg'], name: 'Tata 1mg',    type: 'merchant',   category: 'medical' },
   { match: ['third wave'],    name: 'Third Wave Coffee', type: 'restaurant', category: 'dining' },
+  { match: ['mcdonalds', 'mc donalds', 'mcdelivery'], name: "McDonald's", type: 'restaurant', category: 'dining' },
   { match: ['starbucks'],     name: 'Starbucks',     type: 'restaurant', category: 'dining' },
   { match: ['blue tokai'],    name: 'Blue Tokai',    type: 'restaurant', category: 'dining' },
+  // Insurers that share a bank's name. Before the banks, or "ICICI LOMBARD
+  // GENERAL INSURANCE" resolves to ICICI Bank and a premium reads as a bank fee.
+  { match: ['icici lombard'],    name: 'ICICI Lombard',    type: 'company', category: 'insurance' },
+  { match: ['icici prudential', 'icici pru'], name: 'ICICI Prudential', type: 'company', category: 'insurance' },
+  { match: ['hdfc ergo'],        name: 'HDFC ERGO',        type: 'company', category: 'insurance' },
+  { match: ['hdfc life'],        name: 'HDFC Life',        type: 'company', category: 'insurance' },
+  { match: ['sbi general'],      name: 'SBI General Insurance', type: 'company', category: 'insurance' },
+  { match: ['sbi life'],         name: 'SBI Life',         type: 'company', category: 'insurance' },
   { match: ['hsbc'],          name: 'HSBC',          type: 'company',    category: 'fees' },
   { match: ['hdfc'],          name: 'HDFC Bank',     type: 'company',    category: 'fees' },
   { match: ['icici'],         name: 'ICICI Bank',    type: 'company',    category: 'fees' },
@@ -153,6 +162,15 @@ export function isPaymentRail(name) {
   const normalized = normalizeName(name);
   if (!normalized) return false;
   return PAYMENT_RAILS.some(rail => hasTokenRun(normalized, rail));
+}
+
+/** The rail's own name, for saying how something was paid: "Amazon Pay". */
+export function paymentRailName(name) {
+  const normalized = normalizeName(name);
+  const rail = normalized && PAYMENT_RAILS.find(r => hasTokenRun(normalized, r));
+  if (!rail) return null;
+  if (rail === 'amazonpay') return 'Amazon Pay';
+  return rail.length <= 4 ? rail.toUpperCase() : titleCase(rail);
 }
 
 /**
@@ -398,6 +416,15 @@ export function pickTotalAmount(text) {
 
 const MONTHS = { jan:0, feb:1, mar:2, apr:3, may:4, jun:5, jul:6, aug:7, sep:8, sept:8, oct:9, nov:10, dec:11 };
 
+/** 'Dec', 'Sept' and 'December' are months; 'marketing' is not. */
+function monthIndex(word) {
+  const w = String(word).toLowerCase();
+  const full = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+                'september', 'october', 'november', 'december'];
+  const i = MONTHS[w.slice(0, 3)];
+  return i !== undefined && full[i].startsWith(w) ? i : undefined;
+}
+
 /**
  * Parse the date formats that actually appear in transactional email:
  * 12-Aug-2025, 12 Aug 2025, Aug 12, 2025, 2025-08-12, 12/08/2025 (day-first —
@@ -412,14 +439,10 @@ export function parseDateParts(text) {
   if (m) return { year: +m[1], month: +m[2] - 1, day: +m[3] };
 
   m = s.match(/\b(\d{1,2})[\s\-\/]([a-z]{3,9})[\s\-\/,]+(\d{4})\b/i);
-  if (m && MONTHS[m[2].slice(0, 4).toLowerCase()] !== undefined) {
-    return { year: +m[3], month: MONTHS[m[2].slice(0, 4).toLowerCase()] ?? MONTHS[m[2].slice(0, 3).toLowerCase()], day: +m[1] };
-  }
+  if (m && monthIndex(m[2]) !== undefined) return { year: +m[3], month: monthIndex(m[2]), day: +m[1] };
 
   m = s.match(/\b([a-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b/i);
-  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()] !== undefined) {
-    return { year: +m[3], month: MONTHS[m[1].slice(0, 3).toLowerCase()], day: +m[2] };
-  }
+  if (m && monthIndex(m[1]) !== undefined) return { year: +m[3], month: monthIndex(m[1]), day: +m[2] };
 
   // Day-first, slash or dash separated. 12/08/2025 and 12-08-2025 are both
   // 12 August in every source this ingests. Checked after the ISO pattern, so

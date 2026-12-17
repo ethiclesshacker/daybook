@@ -192,6 +192,7 @@ export async function ingestEmail(options = {}, deps = {}) {
           llm_usage: counters.llmUsage,
           fingerprint_suppressed: counters.fingerprintSuppressed,
           by_extractor: counters.byExtractor,
+          second_look: counters.secondLook,
           unprocessed: unprocessed.length,
           needs_review: counters.needsReview || 0,
           retry_list: retrying.length,

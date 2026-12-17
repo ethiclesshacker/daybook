@@ -93,6 +93,8 @@ export const config = {
     // list of right ones rather than a silent fallback.
     model: process.env.OPENAI_MODEL || 'gpt-5.6-luna',
     baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+    // Re-read what the sender rules made of each mail (extract/second-look.js).
+    secondLook: flag('LEDGER_SECOND_LOOK', true),
     timeoutMs: int('LEDGER_LLM_TIMEOUT_MS', 60_000),
     // Extraction is mechanical: read the stated fields, put them in the right
     // slots. There is nothing to reason about, and reasoning tokens are billed
