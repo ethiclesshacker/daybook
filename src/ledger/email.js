@@ -25,7 +25,7 @@
 // ======================================================
 
 import { canonicalMerchant, entityRef, formatMoney, isFoodMerchant, isPaymentRail, normalizeName,
-         parseAddress, pickTotalAmount, parseDateParts, parseTimeParts, prune, zonedISO } from './normalize.js';
+         parseAddress, paymentRailName, pickTotalAmount, parseDateParts, parseTimeParts, prune, zonedISO } from './normalize.js';
 import { DEFAULT_TIME_ZONE } from './dates.js';
 import { deriveDedupeKey, matchKeys } from './dedupe.js';
 import { parseOrderItems } from './items.js';
@@ -126,6 +126,17 @@ const TRANSACTIONAL_VERB = /\b(debited|credited|credit\s+of|charged|paid|payment
 const MONEY = /(₹|rs\.?|inr|usd|\$|eur|€|gbp|£)\s*\d/i;
 
 /**
+ * The bank saying a payment did *not* go through. SBI's "Transaction of
+ * Rs.12,345.00 … has been declined" has an amount, a card and a merchant, and
+ * was read as a purchase. Tied to the transaction, so a receipt
+ * that mentions declines in its small print is not caught.
+ */
+function isDeclined(subject, text) {
+  return /\b(?:transaction|payment)\s+(?:was\s+|has\s+been\s+|is\s+)?declined\b/i.test(subject || '')
+      || /\b(?:transaction|payment)\b[^\n]{0,160}\b(?:was|has been|is|got)\s+declined\b/i.test(String(text || '').slice(0, 1500));
+}
+
+/**
  * Decide what an email deserves once the free layers have found nothing.
  *
  *   inspect — real evidence of a transaction, addressed to you, not a campaign.
@@ -144,6 +155,7 @@ export function triage(message, ctx = {}) {
     : parseAddress(message?.from);
   const address = (from.address || '').toLowerCase();
 
+  if (isDeclined(subject, message.text)) return { decision: 'reject', reason: 'declined, no money moved', promotional: false, never: true };
   if (NOT_MINE_SENDER.test(address)) return { decision: 'reject', reason: 'not your bill', promotional: false, never: true };
 
   for (const re of NEVER) {
@@ -760,6 +772,51 @@ const ALERT_SHAPE = new RegExp([
 const BALANCE_NOTICE = /\b(available balance|balance in your account|account balance|closing balance|balance enquiry)\b/i;
 const MOVEMENT = /\b(debited|credited|spent|withdrawn|purchase|paid|transferred)\b/i;
 
+/**
+ * What a cinema ticket says about the show itself, as opposed to the sale.
+ *
+ *   District:    "Date & Time\n\nSat, 5 December 2026 | 6:30 PM\n\nTheatre\n\nPVR …"
+ *   BookMyShow:  "09:55pm | Tue, 12 Nov, 2026 INOX: Example Park(SCREEN 4)"
+ *
+ * Every field is null when the mail does not say it in a shape this knows.
+ */
+export function parseShow(message, ctx = {}) {
+  const subject = message?.subject || '';
+  const text = String(message?.text || '').replace(/\r/g, '');
+
+  // "Your movie ticket for Example: The Film is confirmed" → the film. Up to
+  // the verb, not the first full stop: "Dr. Strange" is one name.
+  const named = subject.match(/\b(?:tickets?|booking)\s+(?:for|to)\s+(.{2,80}?)\s+(?:is|are)\s+(?:confirmed|booked)\b/i)
+             || subject.match(/\b(?:tickets?|booking)\s+(?:for|to)\s+(.{2,60}?)(?=\s*(?:[,.!|]|is\b|are\b|$))/i);
+
+  // BookMyShow's subject is "Your Tickets"; the film is the line after the id.
+  const listed = named ? null : text.match(/\bBooking ID\s+[A-Z0-9]{5,12}\s*\n+\s*([^\n]{2,80})/);
+
+  // Only a date next to a clock time, and never the moment of booking, which
+  // BookMyShow prints as "Booking Date & Time".
+  const day = String.raw`(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?\d{1,2}\s+[a-z]{3,9},?\s+\d{4}`;
+  const clock = String.raw`\d{1,2}:\d{2}\s*(?:am|pm)`;
+  const dayFirst = text.match(new RegExp(String.raw`(?<!Booking\s)\bDate\s*&\s*Time\s+(${day})\s*\|\s*(${clock})`, 'i'))
+                || text.match(new RegExp(String.raw`(?:^|\n)\s*Date\s*\n\s*(${day})\s*\n\s*Time\s*\n\s*(${clock})`, 'i'));
+  const clockFirst = dayFirst ? null : text.match(new RegExp(String.raw`(${clock})\s*\|\s*(${day})`, 'i'));
+  const date = parseDateParts(dayFirst?.[1] ?? clockFirst?.[2]);
+  const time = parseTimeParts(dayFirst?.[2] ?? clockFirst?.[1]);
+
+  // A label on a line of its own: "Scan this QR code at venue" is not one.
+  const theatre = text.match(/(?:^|\n)[ \t]*(?:Theatre|Cinema|Venue)[ \t]*:?[ \t]*\n\s*([^\n]{3,120})/i)
+               || text.match(/(?:^|\n)[ \t]*((?:INOX|PVR|Cinepolis)\b[^\n(]{2,80})/);
+  const seats = text.match(/(?:^|\n)[ \t]*Seats?[ \t]*:?\s*\n?\s*([A-Z0-9][A-Z0-9 ,-]{1,60}?)\s*(?:\n|$)/);
+
+  return {
+    title: named ? named[1].trim() : listed ? listed[1].replace(/\s*\(.*$/, '').trim() || null : null,
+    at: date && time ? zonedISO({ ...date, ...time }, ctx.timeZone || DEFAULT_TIME_ZONE) : null,
+    // "PVR Example Mall, Example Road, Pune": the
+    // first part is the cinema; the rest is how to find it.
+    venue: theatre ? theatre[1].split(',')[0].trim() : null,
+    seats: seats ? seats[1].trim() : null,
+  };
+}
+
 const SENDER_RULES = [
   {
     id: 'insurance_policy',
@@ -941,8 +998,8 @@ const SENDER_RULES = [
     id: 'ticket_booking',
     tier: 1,
     when: m => /(district\.in|bookmyshow|insider\.in|paytm.*insider|pvrcinemas|inox|ticketnew)/i.test(m.from?.address || '') &&
-               /\b(ticket|booking|confirmed|showtime|order|reservation|table|bill)\b/i.test(m.subject || ''),
-    extract: (m) => {
+               /\b(tickets?|booking|confirmed|showtime|order|reservation|table|bill)\b/i.test(m.subject || ''),
+    extract: (m, ctx) => {
       const body = `${m.subject || ''}\n${m.text || ''}`;
       const money = pickTotalAmount(body);
       const booking = matchReference(body, /\b(?:booking|order|ticket)\s*(?:id|no\.?|#)\s*[:#-]?\s*([A-Za-z0-9-]{5,24})\b/i);
@@ -980,23 +1037,48 @@ const SENDER_RULES = [
         });
       }
 
-      // "Your movie ticket for Spider-Man is confirmed" → Spider-Man
-      const title = (m.subject || '').match(/\b(?:ticket|tickets|booking)\s+(?:for|to)\s+(.{2,60}?)(?=\s*(?:[,.!|]|is\b|are\b|$))/i);
-      const venue = body.match(/\b(?:at|venue)\s*[:#-]?\s*([A-Z][A-Za-z0-9 .&'-]{2,40}?)(?=\s*(?:[,.\n]|on\b|$))/);
+      // District sends three mails per booking, seconds apart: a bill summary,
+      // an invoice, then the ticket. The first two say nothing in their text —
+      // no film, no amount, no booking number — and the bill, arriving first,
+      // used to create a "Ticket booking" whose empty title the ticket could
+      // not replace. The ticket is the one that speaks.
+      if (!money && !booking) return null;
+
+      // Paying a shop's bill through District is shopping, not a ticket.
+      const billAt = (m.subject || '').match(/\bbill payment at\s+(.{2,80}?)\s*$/i);
+      if (billAt) {
+        const shop = canonicalMerchant(billAt[1]);
+        return withKeys({
+          type: 'purchase', subtype: 'payment',
+          title: `${shop?.name || billAt[1]}${money ? ` — ${formatMoney(money.amount, money.currency)}` : ''}`,
+          occurred_at: new Date(m.date).toISOString(),
+          data: prune({ merchant: shop?.name || billAt[1], provider: 'District', category: shop?.category,
+                        amount: money?.amount ?? null, currency: money?.currency ?? null }),
+          entities: [entityRef('merchant', shop?.name || billAt[1], 'merchant')].filter(Boolean),
+          confidence: 0.88,
+          extracted_by: 'rules:ticket_booking',
+        });
+      }
+
+      const show = parseShow(m, ctx);
+      const venue = show.venue;
 
       return withKeys({
         type: 'entertainment',
         subtype: 'movie',
-        title: title ? `Ticket — ${title[1].trim()}` : 'Ticket booking',
+        title: `${show.title ? `Ticket — ${show.title}` : 'Ticket booking'}`,
         occurred_at: new Date(m.date).toISOString(),
         data: prune({
-          place: venue ? venue[1].trim() : null,
+          show: show.title,
+          place: venue,
+          seats: show.seats,
+          show_at: show.at,
           booking_reference: booking,
           amount: money?.amount ?? null,
           currency: money?.currency ?? null,
           provider: canonicalMerchant((m.from?.address || '').split('@')[1]?.split('.')[0], 'company')?.name || null,
         }),
-        entities: [entityRef('place', venue ? venue[1].trim() : null, 'place')].filter(Boolean),
+        entities: [entityRef('place', venue, 'place')].filter(Boolean),
         confidence: 0.88,
         extracted_by: 'rules:ticket_booking',
       });
@@ -1148,7 +1230,13 @@ const SENDER_RULES = [
       // Money moving *onto* the card — a bill payment or a refund — is a real
       // event with the opposite sign, not a purchase. Recording it as one
       // would quietly inflate every spend total.
-      const credit = /\b(credited|credit\s+of|received\s+(?:a\s+)?credits?|refund(?:ed)?|added\s+to)\b/i.test(text)
+      //
+      // Except the bill being paid, as the card reports it: "credited to your
+      // card account" is your own repayment landing, not money coming in.
+      const billReceived = CARD_BILL_TEXT.test(`${m.subject || ''}\n${alertCore(text)}`)
+                        && !/\b(refund(?:ed)?|declined|failed|unsuccessful)\b/i.test(text);
+      const credit = !billReceived
+                  && /\b(credited|credit\s+of|received\s+(?:a\s+)?credits?|refund(?:ed)?|added\s+to)\b/i.test(text)
                   && !/\bdebited\b/i.test(text)
                   && !/\bcredited\s+to\s+beneficiary\b/i.test(text);
 
@@ -1248,6 +1336,9 @@ const SENDER_RULES = [
       const unnamedSpend = toAccount && rail && rail !== 'UPI' ? `${rail} to account ending ${toAccount}`
                          : rail === 'UPI' && !fromCard ? 'UPI payment'
                          : rail && !fromCard ? `${rail} transfer`
+                         // The gateway is not the merchant, so `merchant` stays
+                         // empty — but saying which one beats saying nothing.
+                         : payee && isPaymentRail(payee) ? `Paid via ${paymentRailName(payee)}`
                          : 'Card transaction';
 
       return withKeys({
@@ -1266,6 +1357,9 @@ const SENDER_RULES = [
             ? `Transfer completed — ${formatMoney(money.amount, money.currency)}`
           : cardBill
             ? `Card bill payment — ${formatMoney(money.amount, money.currency)}`
+          : credit && /\bcredits?\s+of\b[^.]{0,60}\bon your\b[^.]{0,40}\bcredit card\b/i.test(text)
+            // Cashback, a refund or a reversed fee: the mail does not say which.
+            ? `Credit on ${issuerName(m)} card — ${formatMoney(money.amount, money.currency)}`
           : credit
             ? `${merchant?.name || issuerName(m)} ${/\brefund/i.test(text) ? 'refund' : 'credit'} — ${formatMoney(money.amount, money.currency)}`
             : `${merchant?.name || unnamedSpend} — ${formatMoney(money.amount, money.currency)}`,
@@ -1543,8 +1637,13 @@ const SENDER_RULES = [
  * purchase, and a ₹2,97,769 card bill counted as a month's shopping on top of
  * the purchases it paid for. Paying the bill moves money between your own
  * pockets; the spends were counted when the card alerts arrived.
+ *
+ * The card's own side says it too: slice's "We've received your repayment of
+ * ₹1,234.50 … successfully credited to your card account" was filed as income,
+ * and HSBC's "your payment of INR 2,345.60 for your HSBC Credit Card … was
+ * successfully posted" as a purchase.
  */
-const CARD_BILL_TEXT = /\b(credit\s+card\s+bill\s+payment|bill\s+payment\s+successful|repayment\s+(?:is\s+)?successful|received\s+your\s+(?:credit\s+card\s+bill\s+)?payment|payment\s+of\s+\S+\s+towards\s+your\s+[\w\s]{0,40}credit\s+card|card\s+bill\s+paid)|ccbillpayment/i;
+const CARD_BILL_TEXT = /\b(credit\s+card\s+bill\s+payment|bill\s+payment\s+successful|repayment\s+(?:is\s+)?successful|received\s+your\s+(?:credit\s+card\s+bill\s+)?(?:re)?payment|payment\s+of\s+(?:inr|rs\.?|₹)\s*[\d,.]+\s+for\s+your\s+[\w\s]{0,40}credit\s+card[^.\n]{0,60}\bposted|payment\s+of\s+\S+\s+towards\s+your\s+[\w\s]{0,40}credit\s+card|card\s+bill\s+paid)|ccbillpayment/i;
 const CARD_BILL_PAYEE = /^(?:cred|cred\s*club|cred\s+ccbp(?:\s+dc)?|cred\.club\S*|credccbillpayment|scapia\S*|scapiatechnolog\S*)$/i;
 export function isCardBillPayment(text, payees = []) {
   if (/\b(declined|failed|unsuccessful)\b/i.test(text || '')) return false;
@@ -1755,7 +1854,11 @@ export function buildIngestPayload({ extraction, message, accountKey, storeSnipp
 
   const source = {
     source_type: 'email',
-    external_id: message.messageId || `${accountKey}:${message.folder}:${message.uid}`,
+    // One mail can tell two stories: buying the ticket, and the show. The
+    // database reads a source it has already turned into an event as a replay
+    // of that event, so the second story carries a reference of its own.
+    external_id: (message.messageId || `${accountKey}:${message.folder}:${message.uid}`)
+               + (extraction?.source_part ? `#${extraction.source_part}` : ''),
     external_url: message.url || null,
     source_timestamp: message.date instanceof Date ? message.date.toISOString() : message.date,
     account_key: accountKey,

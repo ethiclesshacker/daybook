@@ -27,7 +27,10 @@
 import { config } from './config.js';
 import * as database from './db.js';
 import { extractDeterministic, buildIngestPayload } from '../src/ledger/email.js';
+import { applySecondLook, needsSecondLook } from '../src/ledger/review.js';
+import { normalizeName } from '../src/ledger/normalize.js';
 import { extractWithLLM as realExtractWithLLM } from './extract/llm.js';
+import { secondLook as realSecondLook } from './extract/second-look.js';
 
 // A sender/subject shape seen this many times that has never yielded an event
 // is not worth another model call. The cheap half of the cost control: it only
@@ -68,8 +71,10 @@ export async function runPipeline({
   userId, accountKey, selfAddresses = [], messages, dryRun = false,
   priorAttempts = () => 0, deps = {},
 }) {
-  const { ingestEvent, fingerprintStats, foodMerchants, setting } = { ...database, ...deps };
+  const { ingestEvent, fingerprintStats, foodMerchants, categoryHabits, setting } = { ...database, ...deps };
   const extractWithLLM = deps.extractWithLLM || realExtractWithLLM;
+  const secondLook = deps.secondLook || realSecondLook;
+  const secondLookEnabled = deps.secondLookEnabled ?? config.llm.secondLook;
   const llmEnabled = deps.llmEnabled ?? config.llm.enabled;
   const limits = { ...config.limits, ...(deps.limits || {}) };
 
@@ -85,6 +90,9 @@ export async function runPipeline({
     errors: [],
     unprocessed: [],
     needsReview: 0,
+    // What the second look did to the rules' entries. `changes` is the
+    // readable account of it, for the run's log and the probe.
+    secondLook: { checked: 0, fixed: 0, questions: 0, dropped: 0, refused: 0, unchecked: 0, changes: [] },
   };
 
   // Messages with no verdict yet this run: { message, reason, error }.
@@ -105,6 +113,13 @@ export async function runPipeline({
     knownFood = await foodMerchants(userId);
   } catch (err) {
     counters.errors.push({ stage: 'food_merchants', error: err.message });
+  }
+
+  let habits = new Map();
+  try {
+    habits = await categoryHabits(userId);
+  } catch (err) {
+    counters.errors.push({ stage: 'category_habits', error: err.message });
   }
 
   // ── Stage 1: deterministic extraction ────────────────
@@ -216,16 +231,66 @@ export async function runPipeline({
     }
   }
 
+  // ── Stage 3b: the second look ────────────────────────
+  // The model re-reads what the rules made of a mail. After stage 3 on
+  // purpose: mail nobody has read yet has first call on the ceiling. A check
+  // that fails or never happens holds nothing up — the rule's version is
+  // stored, exactly as it was before this stage existed.
+  const applyHabit = extraction => {
+    const category = habits.get(normalizeName(extraction.data?.merchant || extraction.data?.restaurant) || '');
+    if (!category || extraction.type === 'transfer' || extraction.data.category === category) return extraction;
+    return { ...extraction, data: { ...extraction.data, category },
+             inference: { ...extraction.inference, category_habit: category } };
+  };
+
+  const entries = deterministic.flatMap(({ message, result }) =>
+    result.extractions.map(extraction => ({ message, extraction: applyHabit(extraction), verdict: null })));
+  const toCheck = llmEnabled && secondLookEnabled ? entries.filter(e => needsSecondLook(e.extraction)) : [];
+  const checkSize = Math.max(1, limits.llmBatchSize);
+
+  for (let offset = 0; offset < toCheck.length; offset += checkSize) {
+    if (counters.llmCalls >= limits.maxLlmCalls) break;
+    const batch = toCheck.slice(offset, offset + checkSize);
+    const { verdicts, calls, usage, error, skipped } = await secondLook(batch, { selfIdentifiers });
+    counters.llmCalls += calls || 0;
+    if (usage) {
+      counters.llmUsage.prompt_tokens += usage.prompt_tokens || 0;
+      counters.llmUsage.completion_tokens += usage.completion_tokens || 0;
+    }
+    if (error) counters.errors.push({ stage: 'second_look', error });
+    if (error || skipped) break;   // down for one batch is down for the next
+    for (const [index, verdict] of verdicts) batch[index].verdict = verdict;
+  }
+  counters.secondLook.checked = toCheck.filter(e => e.verdict).length;
+  counters.secondLook.unchecked = toCheck.length - counters.secondLook.checked;
+
   // ── Stage 4: storage ─────────────────────────────────
   // Chronological, so an order is in the ledger before the delivery mail that
   // wants to relate to it.
   const writes = [];
 
-  for (const { message, result } of deterministic) {
-    for (const extraction of result.extractions) {
-      writes.push({ message, extraction });
-      counters.byExtractor[extraction.extracted_by] = (counters.byExtractor[extraction.extracted_by] || 0) + 1;
+  for (const { message, extraction, verdict } of entries) {
+    const looked = applySecondLook(extraction, verdict, message,
+      { selfIdentifiers, model: config.llm.model, timeZone: config.timeZone });
+    const tally = { fixed: 'fixed', question: 'questions', dropped: 'dropped', refused: 'refused' }[looked.outcome];
+    if (tally) {
+      counters.secondLook[tally]++;
+      counters.secondLook.changes.push({
+        outcome: looked.outcome, message: message.messageId, was: extraction.title,
+        now: looked.extraction?.title ?? null, refused: looked.refused,
+        why: looked.reason || looked.extraction?.inference?.reason || null,
+        changed: looked.extraction?.inference?.second_look?.changed || null,
+      });
     }
+
+    if (looked.extraction) {
+      // After a corrected merchant, too: the habit may belong to the new name.
+      writes.push({ message, extraction: applyHabit(looked.extraction) });
+      counters.byExtractor[extraction.extracted_by] = (counters.byExtractor[extraction.extracted_by] || 0) + 1;
+    } else {
+      writes.push({ message, extraction: null, unlearned: true, verdict: `second look: ${looked.reason}` });
+    }
+    for (const later of looked.extra) writes.push({ message, extraction: later });
   }
 
   llmCandidates.forEach((candidate, index) => {

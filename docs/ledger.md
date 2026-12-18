@@ -115,6 +115,44 @@ Two mechanisms keep it there:
   model's answer (model disabled, needs-review) carries `fingerprint_unlearned`
   instead of `fingerprint`, and `ledger_fingerprint_stats` ignores it.
 
+### The second look
+
+The ladder stops at the first rung that answers, so for a long time nothing
+checked a sender rule. A card repayment filed as income, an insurance premium
+filed as a bank fee and a film saved as "Ticket booking" all went straight to
+confirmed, because the model only saw mail no rule could read.
+
+Now the model also re-reads what the rules made of each mail
+(`ledger/extract/second-look.js`). It only proposes; `applySecondLook()` in
+`src/ledger/review.js` decides, and every correction must quote words that are
+really in the mail. Replaying 40 days of mail showed why the limits matter: with
+a free hand it renamed Zomato to "ETERNAL LIMITED" and called cashback a bill
+payment.
+
+| It may | It may not |
+| --- | --- |
+| Replace a title that says nothing ("Ticket booking") | Rewrite one that names the shop |
+| Fill in a missing merchant, category or venue | Replace one the rule found |
+| Move a purchase out of spending, if the quote says refund, cashback or card payment | Retype a meal or a transfer |
+| Put a doubted amount in the review queue | Change an amount, account or reference |
+| Set aside an entry with no money in it that is about someone else | Drop a bank's record that your money moved |
+
+What changed, from what, and on which words is kept in
+`inference.second_look`; a question for you is in `inference.reason`. Calls
+share the per-run ceiling, after mail nobody has read. If the model is down or
+the ceiling is reached, the rule's version is stored as before.
+`LEDGER_SECOND_LOOK=false` turns it off.
+
+Three related rules:
+
+- **A booking is two events.** The money on the day it was paid, and the film or
+  race on its own day, `scheduled` and with no amount.
+- **Mail about someone else.** A health or appointment mail addressed to another
+  person named in it is not recorded. This needs your names in the
+  `ledger_self_identifiers` setting.
+- **Your categories carry over.** Give one merchant the same category twice and
+  the next charge gets it too.
+
 ### Line items
 
 An amount says a meal cost ₹149. It does not say it was rajma chawal.
