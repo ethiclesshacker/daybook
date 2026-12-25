@@ -237,9 +237,9 @@ test('a card credit is titled as one, whatever its decimals', () => {
   assert.match(e.title, /^Credit on HSBC card/);
 });
 
-test('a card paying Amazon Pay is a wallet top-up', () => {
+test('a card paying Amazon Pay is a gift card purchase', () => {
   const [e] = read(mail('alerts@hsbc.bank.in', 'Credit Card Transaction Alert',
     'Your HSBC Credit Card xx3333 was used for a transaction of INR 2,000.00 at AMAZON PAY INDIA PRIVA on 18/12/26.')).extractions;
-  assert.match(e.title, /^Amazon Pay top-up/);
+  assert.match(e.title, /^Amazon Pay gift card/);
   assert.equal(e.data.category, 'stored_value');
 });

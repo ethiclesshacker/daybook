@@ -1340,9 +1340,9 @@ const SENDER_RULES = [
                          // The gateway is not the merchant, so `merchant` stays
                          // empty — but saying which one beats saying nothing.
                          // A card charged by Amazon Pay itself loads the wallet
-                         // (a balance top-up or a gift card); spends from the
+                         // (in practice a gift card bought there); spends from the
                          // wallet arrive later in Amazon Pay's own mail.
-                         : walletLoad ? 'Amazon Pay top-up'
+                         : walletLoad ? 'Amazon Pay gift card'
                          : payee && isPaymentRail(payee) ? `Paid via ${paymentRailName(payee)}`
                          : 'Card transaction';
 
