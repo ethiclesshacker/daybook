@@ -1333,11 +1333,16 @@ const SENDER_RULES = [
       const paymentMethod = fromCard ? (fromWhat || 'card')
                           : rail ? [rail, fromWhat].filter(Boolean).join(' · ')
                           : (fromWhat || 'card');
+      const walletLoad = fromCard && !merchant && paymentRailName(payee) === 'Amazon Pay';
       const unnamedSpend = toAccount && rail && rail !== 'UPI' ? `${rail} to account ending ${toAccount}`
                          : rail === 'UPI' && !fromCard ? 'UPI payment'
                          : rail && !fromCard ? `${rail} transfer`
                          // The gateway is not the merchant, so `merchant` stays
                          // empty — but saying which one beats saying nothing.
+                         // A card charged by Amazon Pay itself loads the wallet
+                         // (a balance top-up or a gift card); spends from the
+                         // wallet arrive later in Amazon Pay's own mail.
+                         : walletLoad ? 'Amazon Pay top-up'
                          : payee && isPaymentRail(payee) ? `Paid via ${paymentRailName(payee)}`
                          : 'Card transaction';
 
@@ -1357,7 +1362,7 @@ const SENDER_RULES = [
             ? `Transfer completed — ${formatMoney(money.amount, money.currency)}`
           : cardBill
             ? `Card bill payment — ${formatMoney(money.amount, money.currency)}`
-          : credit && /\bcredits?\s+of\b[^.]{0,60}\bon your\b[^.]{0,40}\bcredit card\b/i.test(text)
+          : credit && /\bcredits?\s+of\b[^\n]{0,60}?\bon your\b[^\n]{0,40}?\bcredit card\b/i.test(text)
             // Cashback, a refund or a reversed fee: the mail does not say which.
             ? `Credit on ${issuerName(m)} card — ${formatMoney(money.amount, money.currency)}`
           : credit
@@ -1375,7 +1380,7 @@ const SENDER_RULES = [
           account: card ? card[1] : null,
           transaction_id: ref,
           issuer: issuer?.name || null,
-          category: merchant?.category || null,
+          category: merchant?.category || (walletLoad && !credit ? 'stored_value' : null),
         }),
         entities: [
           // A self-transfer has no merchant to remember.
