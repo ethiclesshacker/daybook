@@ -80,6 +80,35 @@ export function ingestEvent(userId, payload) {
 }
 
 /**
+ * Events within `minutes` of an event, for pairing a ride with the UPI
+ * payment to its driver. Same user, not dismissed; the caller filters.
+ */
+export async function eventsNear(userId, occurredAt, minutes) {
+  const at = Date.parse(occurredAt);
+  const { data, error } = await db().from('events')
+    .select('id,type,subtype,title,status,occurred_at,data')
+    .eq('user_id', userId).neq('status', 'dismissed')
+    .gte('occurred_at', new Date(at - minutes * 60_000).toISOString())
+    .lte('occurred_at', new Date(at + minutes * 60_000).toISOString());
+  if (error) throw new Error(`events near: ${error.message}`);
+  return data || [];
+}
+
+/** One event by id, with what pairing needs. */
+export async function eventById(userId, id) {
+  const { data, error } = await db().from('events')
+    .select('id,type,subtype,title,status,occurred_at,data')
+    .eq('user_id', userId).eq('id', id).maybeSingle();
+  if (error) throw new Error(`event: ${error.message}`);
+  return data;
+}
+
+/** Fold a duplicate into a target; all evidence moves across. */
+export function mergeEvents(target, duplicate) {
+  return rpc('ledger_merge_events', { p_target: target, p_duplicate: duplicate });
+}
+
+/**
  * Strings Postgres's jsonb or PostgREST's parser refuse: NUL ("unsupported
  * Unicode escape sequence") and unpaired UTF-16 surrogates, which a subject
  * truncated mid-emoji produces. Either one fails the whole write with "Empty

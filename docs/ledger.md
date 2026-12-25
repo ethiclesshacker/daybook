@@ -536,6 +536,22 @@ adds `ledger_corroboration_bump`. Existing facts win; a disagreeing source is
 recorded as a conflict in the audit log rather than silently dropped. A
 dismissed event stays dismissed.
 
+### Rides paid to the driver
+
+A ride paid by UPI arrives twice: the app's receipt ("Rapido — ₹63") and the
+bank's alert ("₹63 to Arjun Mehta K"). The fuzzy matcher above refuses the
+pair because the names disagree, and in general it should. After each write,
+the pipeline pairs them itself (`src/ledger/rides.js`) only when one side is a
+ride, the other is a UPI payment to someone who reads as a person, the amounts
+are equal to the paisa, they are at most ten minutes apart, and exactly one
+candidate qualifies. The ride is kept and the payment's evidence moves onto
+it. The run's `ridesPaired` counts them; a failed pairing is logged as
+`ride_pair` and never fails the run.
+
+Card descriptors also lose trailing company words in the name shown, including
+truncations ("MOONBEAM PIZZA PRIVATE LIM" → "Moonbeam Pizza"). The match key
+is `normalizeName`'s and is unchanged, so existing entities still resolve.
+
 ### Checkpoints
 
 Per account and folder: `{uidValidity, lastUid, retry?}`. The checkpoint moves **after**

@@ -706,7 +706,7 @@ test('a card alert records the purchase, not the credit limit', () => {
 
   assert.equal(extraction.data.amount, 140);
   // And the merchant stops before the date that follows it.
-  assert.equal(extraction.data.merchant, 'Tgif Opulence Llp');
+  assert.equal(extraction.data.merchant, 'Tgif Opulence');
 });
 
 test('an email of nothing but limits and balances yields no amount', () => {

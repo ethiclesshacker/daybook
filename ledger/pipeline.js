@@ -28,6 +28,7 @@ import { config } from './config.js';
 import * as database from './db.js';
 import { extractDeterministic, buildIngestPayload } from '../src/ledger/email.js';
 import { applySecondLook, needsSecondLook } from '../src/ledger/review.js';
+import { pickRidePair, isRide, isPersonPayment, RIDE_WINDOW_MINUTES } from '../src/ledger/rides.js';
 import { normalizeName } from '../src/ledger/normalize.js';
 import { extractWithLLM as realExtractWithLLM } from './extract/llm.js';
 import { secondLook as realSecondLook } from './extract/second-look.js';
@@ -71,7 +72,8 @@ export async function runPipeline({
   userId, accountKey, selfAddresses = [], messages, dryRun = false,
   priorAttempts = () => 0, deps = {},
 }) {
-  const { ingestEvent, fingerprintStats, foodMerchants, categoryHabits, setting } = { ...database, ...deps };
+  const { ingestEvent, fingerprintStats, foodMerchants, categoryHabits, setting,
+          eventsNear, eventById, mergeEvents } = { ...database, ...deps };
   const extractWithLLM = deps.extractWithLLM || realExtractWithLLM;
   const secondLook = deps.secondLook || realSecondLook;
   const secondLookEnabled = deps.secondLookEnabled ?? config.llm.secondLook;
@@ -90,6 +92,7 @@ export async function runPipeline({
     errors: [],
     unprocessed: [],
     needsReview: 0,
+    ridesPaired: 0,
     // What the second look did to the rules' entries. `changes` is the
     // readable account of it, for the run's log and the probe.
     secondLook: { checked: 0, fixed: 0, questions: 0, dropped: 0, refused: 0, unchecked: 0, changes: [] },
@@ -426,6 +429,24 @@ export async function runPipeline({
       if (outcome?.conflicts?.length) {
         counters.errors.push({ stage: 'merge', event: outcome.event_id, conflicts: outcome.conflicts });
       }
+      // A ride and the UPI payment to its driver arrive as two mails the
+      // database will not join (the names disagree). Pair them here, under
+      // the narrow rules in rides.js. A failure costs the pairing, not the run.
+      const written = write.extraction;
+      if (outcome?.event_id && ['created', 'updated'].includes(outcome.action)
+          && written && (isRide(written) || isPersonPayment(written))) {
+        try {
+          const event = await eventById(userId, outcome.event_id);
+          const pair = event && pickRidePair(event,
+            await eventsNear(userId, event.occurred_at, RIDE_WINDOW_MINUTES));
+          if (pair) {
+            await mergeEvents(pair.target, pair.duplicate);
+            counters.ridesPaired++;
+          }
+        } catch (err) {
+          counters.errors.push({ stage: 'ride_pair', event: outcome.event_id, error: err.message });
+        }
+      }
     } catch (err) {
       counters.errors.push({ stage: 'ingest', message: write.message.messageId, error: err.message });
       writeFailed(write, err.message);
@@ -439,7 +460,7 @@ export async function runPipeline({
 
   // A merge conflict is the ledger working as designed — information, not a
   // failure. Everything else means part of the run fell short.
-  counters.failures = counters.errors.filter(e => e.stage !== 'merge').length;
+  counters.failures = counters.errors.filter(e => e.stage !== 'merge' && e.stage !== 'ride_pair').length;
 
   return counters;
 }

@@ -82,12 +82,22 @@ const ALIASES = [
   { match: ['jio', 'myjio'],  name: 'Jio',           type: 'company',    category: 'utilities' },
   // "Tata 1Mg Healthca" is the statement's truncation of Tata 1mg Healthcare.
   { match: ['tata 1mg', '1mg'], name: 'Tata 1mg',    type: 'merchant',   category: 'medical' },
-  { match: ['third wave'],    name: 'Third Wave Coffee', type: 'restaurant', category: 'dining' },
-  { match: ['mcdonalds', 'mc donalds', 'mcdelivery'], name: "McDonald's", type: 'restaurant', category: 'dining' },
+  // Third Wave Coffee's company is Heisetasse Beverages; Amazon Pay receipts use it.
+  { match: ['third wave', 'heisetasse'], name: 'Third Wave Coffee', type: 'restaurant', category: 'dining' },
+  // Subway franchisees bill under their own names: Eversub India, Culinary Brands.
+  { match: ['subway', 'eversub', 'culinary brands'], name: 'Subway', type: 'restaurant', category: 'dining' },
+  // Burger King India is Restaurant Brands Asia on card alerts.
+  { match: ['burger king', 'restaurant brands'], name: 'Burger King', type: 'restaurant', category: 'dining' },
+  { match: ['pvr', 'pvr inox'], name: 'PVR',          type: 'merchant',   category: 'entertainment' },
+  // Hardcastle Restaurants runs McDonald's in the west and south.
+  { match: ['mcdonalds', 'mc donalds', 'mcdelivery', 'hardcastle'], name: "McDonald's", type: 'restaurant', category: 'dining' },
   { match: ['starbucks'],     name: 'Starbucks',     type: 'restaurant', category: 'dining' },
   { match: ['blue tokai'],    name: 'Blue Tokai',    type: 'restaurant', category: 'dining' },
   // Insurers that share a bank's name. Before the banks, or "ICICI LOMBARD
   // GENERAL INSURANCE" resolves to ICICI Bank and a premium reads as a bank fee.
+  // The card alert runs the whole name together: NIVABUPAHEALTHINSURANCECOMPANYLIMITED.
+  { match: ['niva bupa', 'nivabupa', 'nivabupahealthinsurancecompanylimited', 'nivabupahealthinsurance'],
+    name: 'Niva Bupa', type: 'company', category: 'insurance' },
   { match: ['icici lombard'],    name: 'ICICI Lombard',    type: 'company', category: 'insurance' },
   { match: ['icici prudential', 'icici pru'], name: 'ICICI Prudential', type: 'company', category: 'insurance' },
   { match: ['hdfc ergo'],        name: 'HDFC ERGO',        type: 'company', category: 'insurance' },
@@ -223,8 +233,25 @@ export function canonicalMerchant(raw, fallbackType = 'merchant') {
       }
     }
   }
-  return { name: titleCase(String(cleaned).trim()), normalized_name: normalized,
+  return { name: titleCase(displayName(String(cleaned).trim())), normalized_name: normalized,
            type: fallbackType, category: null };
+}
+
+// Company words at the end of a card descriptor, including the truncations a
+// 22-character field produces: "MOONBEAM PIZZA PRIVATE LIM", "COPPERLEAF RETAIL
+// PRIVAT", "LANTERN CAFE LLP". Only the name shown is cleaned; the match key
+// is normalizeName's, which has a SQL twin and is left alone.
+const TRAILING_COMPANY = /\s+(?:(?:pvt|pv|private|privat|priva|priv)\.?(?:\s+(?:ltd|lt|l|limited|limite|limit|limi|lim|li)\.?)?|ltd|limited|llp|llc|inc|co|corp|india(?<!\bof\s+india))\.?$/i;
+
+/** "Moonbeam Pizza Private Lim" → "Moonbeam Pizza". Never empties a name. */
+export function displayName(raw) {
+  let s = String(raw || '').trim();
+  for (let i = 0; i < 4; i++) {
+    const next = s.replace(TRAILING_COMPANY, '').trim();
+    if (!next || next === s || TRAILING_COMPANY.test(` ${next}`)) break;
+    s = next;
+  }
+  return s;
 }
 
 function titleCase(s) {
