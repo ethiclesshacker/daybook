@@ -229,3 +229,17 @@ test('your own category for a merchant is carried to the next charge', async () 
   });
   assert.equal(writes[0].event.data.category, 'work');
 });
+
+test('a card credit is titled as one, whatever its decimals', () => {
+  const [e] = read(mail('hsbc@hsbc.bank.in', 'We have received credits on your HSBC credit card',
+    'We have received credits of ₹ 1,234.56 on your HSBC credit card ending with 3333 on 18/12/2026. '
+    + 'The amount has been adjusted against your outstanding balance. Kindly make the remaining payment of ₹ 9,000.00 within timeline.')).extractions;
+  assert.match(e.title, /^Credit on HSBC card/);
+});
+
+test('a card paying Amazon Pay is a wallet top-up', () => {
+  const [e] = read(mail('alerts@hsbc.bank.in', 'Credit Card Transaction Alert',
+    'Your HSBC Credit Card xx3333 was used for a transaction of INR 2,000.00 at AMAZON PAY INDIA PRIVA on 18/12/26.')).extractions;
+  assert.match(e.title, /^Amazon Pay top-up/);
+  assert.equal(e.data.category, 'stored_value');
+});
