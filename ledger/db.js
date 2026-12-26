@@ -103,6 +103,62 @@ export async function eventById(userId, id) {
   return data;
 }
 
+/**
+ * What a screenshot may be evidence for: events within `minutes` of a moment,
+ * and any event whose data carries this reference whatever its date. Dismissed
+ * ones too, so a payment you dismissed is recognised and not created again.
+ */
+export async function eventsAround(userId, at, minutes, field, value) {
+  const t = Date.parse(at);
+  const events = () => db().from('events')
+    .select('id,type,subtype,title,status,occurred_at,occurred_at_end,data').eq('user_id', userId);
+  const answers = await Promise.all([
+    events().gte('occurred_at', new Date(t - minutes * 60_000).toISOString())
+      .lte('occurred_at', new Date(t + minutes * 60_000).toISOString()),
+    events().eq(`data->>${field}`, value),
+  ]);
+  const found = new Map();
+  for (const { data, error } of answers) {
+    if (error) throw new Error(`events around: ${error.message}`);
+    for (const event of data || []) found.set(event.id, event);
+  }
+  return [...found.values()];
+}
+
+/** Attach a source to an event already identified. (0037_saved_items.sql) */
+export function ingestInto(userId, eventId, payload) {
+  return rpc('ledger_ingest_into', { p_event_id: eventId, p_payload: jsonSafe(payload), p_user_id: userId });
+}
+
+/** Screenshots that already became evidence: asset id → its source's metadata, and its event if it still has one. */
+export async function screenshotSources(userId, ids) {
+  const known = new Map();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await db().from('sources')
+      .select('external_id, metadata, event_sources(events(status, occurred_at, occurred_at_end))')
+      .eq('user_id', userId).eq('source_type', 'screenshot').in('external_id', ids.slice(i, i + 100));
+    if (error) throw new Error(`screenshot sources: ${error.message}`);
+    for (const row of data || []) {
+      const [link] = /** @type {any[]} */ (row.event_sources || []);
+      known.set(row.external_id, { metadata: row.metadata || {}, event: link?.events ?? null });
+    }
+  }
+  return known;
+}
+
+/**
+ * When mail was last read to the end, for the account furthest behind; null if
+ * that is unknown. An account not tried for a week is one you stopped using.
+ */
+export async function mailReadAt(userId) {
+  const { data, error } = await db().from('ingestion_checkpoints')
+    .select('last_success_at').eq('user_id', userId).eq('source_type', 'email')
+    .gte('last_run_at', new Date(Date.now() - 7 * 86_400_000).toISOString());
+  if (error) throw new Error(`mailReadAt: ${error.message}`);
+  const times = (data || []).map(r => r.last_success_at);
+  return times.length && times.every(Boolean) ? times.sort()[0] : null;
+}
+
 /** Fold a duplicate into a target; all evidence moves across. */
 export function mergeEvents(target, duplicate) {
   return rpc('ledger_merge_events', { p_target: target, p_duplicate: duplicate });
