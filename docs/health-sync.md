@@ -195,6 +195,39 @@ select event_id, action, kg, occurred_at, sync_version, acked_at
   from health.writeback_deliveries order by acked_at desc limit 20;
 ```
 
+## Workout GPS routes
+
+Off by default on the phone (Settings → "Include workout GPS routes"). When on,
+the app sends each route in parts of up to 2,000 points:
+
+```
+phone ── POST …/healthsync/api/apple-health/routes  ──► health_route_ingest ──► health.workout_routes
+```
+
+A route shows where you live, so it is **write-only**: no function, page or tool
+returns a point, and the service role has no grant on the tables. The rules are
+in the header of `supabase/migrations/0036_workout_routes.sql`. What to know:
+
+- **Apply the migration, then deploy the function, then install the app build.**
+  A 404 from this path makes the app give up on routes *for that build*, and only
+  a build with another version or build number tries again.
+- **The first automatic or Shortcuts "Sync Now" run of a build sends every route
+  HealthKit has**, not only new ones. "Sync last 24 hours" and Backfill send the
+  routes of their own date range.
+- **Deleting a workout** removes its route only when HealthKit reports the route
+  deleted too and routes are still switched on. Turning the switch off keeps
+  what was already sent.
+
+Counts, without looking at a place:
+
+```sql
+select count(*), sum(point_count), max(updated_at) from health.workout_routes;
+```
+
+To erase every stored route: `delete from health.workout_routes; delete from
+health.workout_route_parts;`. Keep the receipts, which stop a late retry from
+bringing one back.
+
 ## Cutting a phone off
 
 ```sql

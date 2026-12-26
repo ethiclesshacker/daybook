@@ -99,7 +99,8 @@ $$;
 
 -- Save one, or recognise one already there: the same name, where the shop or
 -- area is the same or one side does not say. Blanks are filled in and nothing
--- is overwritten, except that a later price replaces an earlier one.
+-- is overwritten, except that a later price replaces an earlier one and new
+-- notes are added below the old ones.
 create or replace function public.saved_add(
   p_kind text, p_name text, p_location text default null, p_price numeric default null, p_url text default null,
   p_posted_by text default null, p_saved_on date default null, p_source text default 'manual',
@@ -136,7 +137,11 @@ begin
            url       = coalesce(i.url, nullif(btrim(p_url), '')),
            posted_by = coalesce(i.posted_by, nullif(btrim(p_posted_by), '')),
            saved_on  = coalesce(i.saved_on, p_saved_on),
-           notes     = coalesce(i.notes, nullif(btrim(p_notes), ''))
+           -- A list spread over several screenshots adds up; a repeat adds nothing.
+           notes     = case when i.notes is null then nullif(btrim(p_notes), '')
+                            when nullif(btrim(p_notes), '') is null or strpos(i.notes, btrim(p_notes)) > 0
+                              or char_length(i.notes) > 8000 then i.notes
+                            else i.notes || E'\n' || btrim(p_notes) end
      where i.id = v_item.id
     returning * into v_item;
   end if;

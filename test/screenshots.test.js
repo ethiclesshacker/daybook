@@ -37,7 +37,7 @@ test('a product or place is kept only with a name that is on screen, and only wi
   const text = 'homefinds\nFollow\nLumo Arc Desk Lamp ₹1,499 on lumo.example/arc\nThen dinner at Saffron Courtyard, Lakeside';
   const a = readAnswer({ account: 'homefinds', titles: [], products: [
     { name: 'Lumo Arc Desk Lamp', price: 1499, shop: 'Invented Mart', link: 'lumo.example/arc' }], places: [
-    { name: 'Saffron Courtyard', area: 'Lakeside', link: 'javascript:alert(1)' }] }, text);
+    { name: 'Saffron Courtyard', type: 'restaurant', area: 'Lakeside', link: 'javascript:alert(1)' }] }, text);
   assert.deepEqual(a.saved, [
     { kind: 'product', name: 'Lumo Arc Desk Lamp', location: null, price: 1499, url: 'https://lumo.example/arc' },
     { kind: 'place', name: 'Saffron Courtyard', location: 'Lakeside', price: null, url: null }]);
@@ -45,6 +45,37 @@ test('a product or place is kept only with a name that is on screen, and only wi
   const b = readAnswer({ products: [{ name: 'Made Up Thing', price: 5 }, { name: 'Lumo Arc Desk Lamp', price: 499 }] }, text);
   assert.deepEqual(b.saved.map(i => [i.name, i.price]), [['Lumo Arc Desk Lamp', null]], 'neither an invented name nor part of a price');
   assert.equal(b.partial, true, 'so the screenshot is kept');
+});
+
+test('areas, roads, brands and bare words are not saved', () => {
+  const text = 'Lumo\nlamp\nExampleville\nOuter Ring Road\nLakeside Junction\nSaffron Courtyard\nMuseum Road Museum\nLumo Arc';
+  const a = readAnswer({
+    products: [{ name: 'Lumo', brand: 'Lumo' }, { name: 'lamp' }, { name: 'Lumo Arc', brand: 'Lumo' }],
+    places: [{ name: 'Exampleville', type: 'area' }, { name: 'Outer Ring Road', type: 'sight' }, { name: 'Lakeside Junction', type: 'sight' },
+      { name: 'Saffron Courtyard', type: 'cafe' }, { name: 'Museum Road Museum', type: 'sight' }] }, text);
+  assert.deepEqual(a.saved.map(i => i.name), ['Lumo Arc', 'Saffron Courtyard', 'Museum Road Museum']);
+  const none = readAnswer({ places: [{ name: 'Exampleville', type: 'area' }] }, text);
+  assert.deepEqual(none.saved, []);
+});
+
+test('a price is kept only when it is printed in rupees', () => {
+  const price = (printed, value) => readAnswer({ products: [{ name: 'Lumo Arc', price: value }] }, `Lumo Arc ${printed}`).saved[0].price;
+  for (const [printed, value] of [['₹1,499', 1499], ['Rs. 999', 999], ['499/-', 499], ['₹499.00', 499], ['INR 250', 250]]) assert.equal(price(printed, value), value, printed);
+  for (const [printed, value] of [['$9.99', 9.99], ['9.99', 9.99], ['$499/-', 499], ['₹1,499', 499], ['₹1,499', 1], ['1499 likes', 1499]]) assert.equal(price(printed, value), null, printed);
+});
+
+test('a post listing many places is one entry, and its screenshot is kept', () => {
+  const names = ['Alpha Cafe', 'Beta Cafe', 'Gamma Cafe', 'Delta Cafe', 'Epsilon Cafe', 'Exampleville'];
+  const places = names.map(name => ({ name, type: name === 'Exampleville' ? 'area' : 'cafe' }));
+  const a = readAnswer({ account: 'cafe_lists', list: '6 cafes to try', places }, `cafe_lists\n6 cafes to try\n${names.join('\n')}`);
+  assert.deepEqual(a.saved, [{ kind: 'place', name: '6 cafes to try', location: null, price: null, url: null, notes: names.join(', ') }]);
+  assert.equal(a.partial, true);
+  assert.equal(readAnswer({ account: 'cafe_lists', list: 'invented heading', places }, `cafe_lists\n${names.join('\n')}`).saved[0].name, 'Places from @cafe_lists');
+  assert.equal(readAnswer({ list: 'Itinerary', places }, `Itinerary\n${names.join('\n')}`).saved[0].name, 'Places from a post');
+  const shoes = names.map(n => ({ name: `${n} Runner` }));
+  const b = readAnswer({ products: shoes }, shoes.map(p => p.name).join('\n'));
+  assert.deepEqual([b.saved.length, b.saved[0].kind, b.saved[0].name, b.partial], [1, 'product', 'Products from a post', true]);
+  assert.equal(readAnswer({ places: places.slice(0, 5) }, names.join('\n')).saved.length, 5, 'five are still separate places');
 });
 
 const reply = items => async () => ({ ok: true, content: { items } });
@@ -92,6 +123,13 @@ test('a post seen before is asked about again only when a route has not looked a
   assert.equal(asked, 0);
   for (const tried of [[], ['titles']]) await fileScreenshots([{ id: 'a', text: post, tried }], { store: fakeStore(), chatFn });
   assert.equal(asked, 2);
+});
+
+test('a post handed back is not searched for titles again', async () => {
+  const items = [{ id: 's0', titles: [{ kind: 'movie', title: 'The Quiet Harbour' }], places: [] }];
+  const store = fakeStore();
+  const { results } = await fileScreenshots([{ id: 'a', text: post, tried: [] }], { store, chatFn: async () => ({ ok: true, content: { items } }) });
+  assert.deepEqual(results, [{ id: 'a', filed_as: null, delete: false, tried: SOCIAL_ROUTES }]);
 });
 
 test('payments, tickets, maps and chats are never sent, even inside a post', async () => {

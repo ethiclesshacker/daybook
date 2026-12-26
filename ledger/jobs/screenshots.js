@@ -77,9 +77,10 @@ export const redact = text => String(text).replace(/\d(?:[ -]?\d){5,}/g, m => m.
 const PROMPT = `Each item is the text of a screenshot of an Instagram or YouTube post.
 List what the post recommends or is about, whether named in the caption, on screen or in a hashtag:
 - "titles": films, TV series, books and songs.
-- "products": things to buy, only when a brand or product name is given ("Lumo desk lamp", not "a nice lamp").
-- "places": cafes, restaurants, hotels, shops and sights somebody could visit, only when the place itself is named. A city or country alone is not a place.
-Return JSON: {"items": [{"id": "s0", "account": "handle or null", "titles": [{"kind": "movie|tv|book|song", "title": "official title", "year": 2019}], "products": [{"name": "as printed", "price": 1499, "shop": "as printed or null", "link": "as printed or null"}], "places": [{"name": "as printed", "area": "as printed or null", "link": "as printed or null"}]}]}
+- "products": one particular thing to buy, by the name you would search a shop for ("Lumo Arc desk lamp"). Not a brand, shop or app alone ("Lumo"), not a kind of thing ("a desk lamp", "a microcontroller"), and not something merely mentioned.
+- "places": every place named. "type" says what it is: a cafe, restaurant, bar, hotel or shop, or a sight with a gate or an entrance (a museum, fort, temple, park, lake); a "trail" for a trek or drive; or an "area" for a country, state, city, town, neighbourhood, road or junction.
+- "list": the post's own heading when it is a list ("12 cafes to try in Exampleville"), exactly as printed, else null.
+Return JSON: {"items": [{"id": "s0", "account": "handle or null", "titles": [{"kind": "movie|tv|book|song", "title": "official title", "year": 2019}], "products": [{"name": "as printed", "brand": "as printed or null", "price": 1499, "shop": "as printed or null", "link": "as printed or null"}], "places": [{"name": "as printed", "type": "cafe|restaurant|bar|hotel|shop|sight|trail|area", "area": "as printed or null", "link": "as printed or null"}], "list": "as printed or null"}]}
 - Every id exactly once; an empty list when there are none.
 - Anime, reality and talk shows are "tv". The song playing under a reel ("original audio", a track name by the account) does not count unless the post is about it.
 - Leave out anything you are not sure is a real work, product or place. "year" is null unless you are certain which work is meant. "price" is null unless printed in rupees.
@@ -88,6 +89,22 @@ Return JSON: {"items": [{"id": "s0", "account": "handle or null", "titles": [{"k
 
 const key = title => String(title ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const list = v => (Array.isArray(v) ? v : []);
+
+// Somewhere with a door. An area or a road is where such a place is, not one.
+const VISITABLE = new Set(['cafe', 'restaurant', 'bar', 'hotel', 'shop', 'sight', 'trail']);
+// Said as well as asked of the model, which has called a junction a sight.
+const AREA = /^(?:(?:outer |inner )?ring road|.*\b(?:road|rd|street|junction|layout|nagar|main|cross|circle|gate|block|city|district|state)(?:\s*\d+\w*|\s*[,(].*|\s+(?:in|to)\s.*)?)$/i;
+/** More places or products than this in one post is a list to keep as one, not that many things wanted. */
+const LIST_AT = 5;
+
+/** The price, only when the screen prints it in rupees: "₹1,499", "Rs. 1499", "1499/-". */
+function rupees(price, screen) {
+  const n = Number(price);
+  if (!(n > 0)) return null;
+  const amount = String(n).replace(/[.]/g, '\\$&') + '(?:\\.0+)?(?![\\d]|[.,]\\d)';
+  return new RegExp(`(?:₹|\\brs\\.?|\\binr)\\s*${amount}|(?<![\\d.,$€£])${amount}\\s*(?:/-|rupees)`, 'i')
+    .test(screen.replace(/(\d),(?=\d)/g, '$1')) ? n : null;
+}
 
 /** An http(s) link that is on screen, or null. */
 function linkIn(link, text) {
@@ -116,19 +133,35 @@ export function readAnswer(answer, text) {
   const printed = key(screen);
   const onScreen = v => (key(v).length > 1 && printed.includes(key(v)) ? String(v).trim() : null);
   let partial = String(text).length > MAX_CHARS;
-  const things = (kind, answers, where) => list(answers).flatMap(t => {
+  const things = (kind, answers, where) => answers.flatMap(t => {
     const name = key(t?.name).length > 2 ? onScreen(t.name) : null;
     if (!name || name.length > 200) { partial = true; return []; }
     if (seen.has(`${kind}:${key(name)}`)) return [];
     seen.add(`${kind}:${key(name)}`);
-    const price = kind === 'product' && Number(t.price) > 0
-      && new RegExp(`(?<![\\d.,])${Number(t.price)}(?![\\d]|[.,]\\d)`).test(screen.replace(/(\d),(?=\d)/g, '$1')) ? Number(t.price) : null;
-    const item = { kind, name, location: onScreen(t[where])?.slice(0, 200) ?? null, price, url: linkIn(t.link, screen) };
+    const item = { kind, name, location: onScreen(t[where])?.slice(0, 200) ?? null,
+                   price: kind === 'product' ? rupees(t.price, screen) : null, url: linkIn(t.link, screen) };
     // Enough to find it again without the picture, or the picture stays.
-    if (!item.location && !item.url && !price) partial = true;
+    if (!item.location && !item.url && !item.price) partial = true;
     return [item];
   });
-  const saved = [...things('product', answer?.products, 'shop'), ...things('place', answer?.places, 'area')];
+
+  // A brand or a bare word is not something to buy: "Lumo", "lamp".
+  const products = list(answer?.products).filter(t => key(t?.name) !== key(t?.brand) && key(t?.name) !== key(t?.shop)
+    && (String(t?.name ?? '').trim().split(/\s+/).length > 1 || /\d/.test(t?.name ?? '')));
+  const named = list(answer?.places);
+  const places = named.filter(t => VISITABLE.has(t?.type) && !(t.type === 'sight' && AREA.test(String(t.name ?? '').trim())));
+
+  /** Many things in one post are one entry under the post's own heading, and the picture stays with it. */
+  const asList = (kind, all, what) => {
+    const names = [...new Map(all.map(t => [key(t?.name), onScreen(t?.name)])).values()].filter(Boolean);
+    if (names.length <= LIST_AT) return null;
+    partial = true;
+    const heading = onScreen(answer?.list);
+    return [{ kind, name: heading && heading.split(/\s+/).length > 2 ? heading.slice(0, 200) : `${what} from ${shown ? `@${handle}` : 'a post'}`,
+              location: null, price: null, url: null, notes: names.join(', ').slice(0, 1000) }];
+  };
+  const saved = [...(asList('product', products, 'Products') ?? things('product', products, 'shop')),
+    ...((places.length ? asList('place', named, 'Places') : null) ?? things('place', places, 'area'))];
   return { titles, saved, partial, account: shown ? `@${handle}` : null };
 }
 
@@ -321,7 +354,10 @@ export async function fileScreenshots(pending, { store = null, chatFn = chat, no
         answered = reply.answered ?? [];
       } catch (err) { fail('social', err); }
       counts.unanswered += batch.length - answered.length;
-      for (const { shot, titles, saved, partial, account } of answered) {
+      for (const { shot, titles: named, saved, partial, account } of answered) {
+        // Handed back because nothing was found: titles have been looked for, and a second
+        // look at a post without any mostly invents them.
+        const titles = shot.tried ? [] : named;
         // Saved before the screenshot is reported as filed: if this throws, nothing is marked.
         try {
           for (const t of titles) await store?.saveTitle({ ...t, suggested_by: account }, shot);
@@ -362,7 +398,7 @@ async function liveStore() {
     }),
     saveItem: (i, shot) => db.rpc('saved_add', {
       p_kind: i.kind, p_name: i.name, p_location: i.location, p_price: i.price, p_url: i.url, p_posted_by: i.posted_by,
-      p_saved_on: dayOf(shot), p_source: i.source, p_user_id: userId,
+      p_saved_on: dayOf(shot), p_source: i.source, p_notes: i.notes ?? null, p_user_id: userId,
     }),
   };
 }
