@@ -1625,6 +1625,80 @@
   {
     "type": "function",
     "function": {
+      "name": "search_saved",
+      "description": "His wishlist (products he wants) and saved places (cafes, restaurants, sights to visit), mostly read off his screenshots. Use for \"what was that lamp I saved\", \"what is on my wishlist\", \"places to try by the lake\". Newest first. `posted_by` is the account that posted it; `price` is what it cost when saved, not today.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "product",
+              "place"
+            ],
+            "description": "product = the wishlist. Leave out for both."
+          },
+          "query": {
+            "type": "string",
+            "description": "Part of a name, a shop, an area, a note, or who posted it."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "add_saved",
+      "description": "Save a product to the wishlist or a place to visit: \"add X to my wishlist\", \"save that cafe\". Not for things already bought or places already visited, and films or books go to add_media. One already there is recognised, not repeated (`created` is false).",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "product",
+              "place"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string",
+            "description": "The shop that sells it, or the area the place is in."
+          },
+          "price": {
+            "type": "number",
+            "description": "In rupees, for a product, only if known."
+          },
+          "url": {
+            "type": "string",
+            "description": "http(s) link, only if he gave one."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Why he wants it, or who told him about it."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "get_review_queue",
       "description": "Events the system is unsure about, for confirming, correcting, merging or dismissing.",
       "parameters": {
