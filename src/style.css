@@ -3708,6 +3708,9 @@ input, select, textarea {
   overflow: hidden;
 }
 .md-table .dd-actions .btn-sm { vertical-align: middle; margin-right: var(--sp-1); }
+/* An address is a sentence, not a value: let it wrap inside its column. */
+.sv-table .sv-where { white-space: normal; min-width: 12rem; max-width: 24rem; }
+.sv-table .sv-where, .sv-table .dd-col-name { overflow-wrap: anywhere; }
 .md-more { padding: var(--sp-4); text-align: center; }
 .md-pick-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text-primary); }
 

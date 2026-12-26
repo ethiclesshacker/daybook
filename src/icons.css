@@ -1175,6 +1175,9 @@
 .fa-location-dot {
   --fa: "\f3c5";
 }
+.fa-mobile-screen {
+  --fa: "\f3cf";
+}
 .fa-shield-halved {
   --fa: "\f3ed";
 }

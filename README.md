@@ -17,6 +17,7 @@ A daybook is the book a day's entries go into before anything is posted anywhere
 | `#dishes` | **Nutrition library** — the dish dictionary behind Food's calories: correct a dish's numbers, add one, or merge two spellings into one. |
 | `#health` | **Health** — Apple Health as days: steps, sleep by stage, energy eaten against burned, resting heart rate, HRV, workouts. |
 | `#media` | **Library** — movies, shows, books and songs ever suggested to you, with who suggested them and when, and a Finished list of everything watched, read or listened to. Marking one done moves it across; a rewatch is another entry. |
+| `#saved` | **Wishlist & places** — products you want and places to visit, saved from screenshots or by the assistant, with price, shop or area, and who posted them. To look through and to remove from. |
 | `#settings` | Every personal number the other screens derive from. |
 
 ---
@@ -64,7 +65,7 @@ npm run ledger:ingest                 # the real thing
 npm run ledger:ingest -- --backfill-days 30   # rescan a window, ignoring the checkpoint
 npm run ledger:summarize -- --period day
 npm run ledger:costs                  # what the model has cost, from a local ledger
-npm run ledger:screenshots -- pending.jsonl results.json   # file titles from new social screenshots into the Library (PhotoCleaner writes and reads the files)
+npm run ledger:screenshots -- pending.jsonl results.json   # file new screenshots: titles, products, places, payments, tickets (PhotoCleaner writes and reads the files)
 npm run ledger:tool -- search_events '{"query":"amazon","date_range":"last 30 days"}'
 npm run ledger:purge                  # drop old cached snippets, close stuck runs (also nightly, after the summary)
 npm run ledger:tools-manifest         # regenerate docs/hermes-tools.json from the tool registry
@@ -126,6 +127,7 @@ Run the migrations in `supabase/migrations/` in order, via the Supabase SQL edit
 - `0009`–`0017` — Apple Health (`docs/health-sync.md`), the life API, card points from the ledger (`docs/card-points.md`), entity aliases, the review queue and money flow. Several replace functions defined earlier; each earlier file now says which.
 - `0018_cleanup.sql` — the ownership guard that actually guards (the old one passed every caller inside `SECURITY DEFINER`, and passed anon by returning NULL), anon revoked from the card tables and food functions, dead objects dropped, the snippet purge extended to close stuck runs, and bank spellings of merchants folded into the receipt's entity.
 - `0035_media_library.sql` — `media_items` (suggestions) and `media_log` (each time one was finished), with their functions. Nothing stores a status: an item is finished when it has a log entry. Load an existing list with `npm run ledger:media-import -- list.json`.
+- `0037_saved_items.sql` — `saved_items` (the wishlist and saved places) with its functions, and `ledger_ingest_into`, which attaches a source to an event the caller has already identified.
 - `0026_etfs_and_lent.sql` — two more snapshot columns: `etfs` (split out of `stocks`, which had carried the gold, silver and Nifty ETFs since the first snapshot, backfilled from the demat trade log) and `lent` (money owed to you: loans and pending reimbursements, an asset that is not liquid). `gold` is physical metals and is now labelled so. Replaces `finance_net_worth`.
 
 There is no migration history in the project; apply a file with `npx supabase@2 db query --linked --project-ref <ref> -f supabase/migrations/<file>.sql`, then `-f supabase/checks/rls_audit.sql`.
@@ -244,6 +246,7 @@ src/
   views/             dashboard, networth, points, ledger, food, dishes, health, settings, login, app shell
                      (fi.js is kept but not registered)
   media/             the media library: rules (core.js) and its API client
+  saved/             the wishlist and saved places: the API client
   ledger/            pure event-ledger core — taxonomy, normalization, dedupe keys,
                      email extraction, natural-language parsing, summaries.
                      Imported unchanged by the browser, the jobs and the tests.

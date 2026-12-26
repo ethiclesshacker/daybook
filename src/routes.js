@@ -21,6 +21,7 @@ export const NAV_ITEMS = [
   { id: 'dishes',    icon: 'fa-book-open',    label: 'Nutrition library' },
   { id: 'health',    icon: 'fa-heart-pulse',  label: 'Health' },
   { id: 'media',     icon: 'fa-bookmark',     label: 'Library' },
+  { id: 'saved',     icon: 'fa-location-dot', label: 'Wishlist & places' },
 
   { id: 'points',    icon: 'fa-credit-card',  label: 'Points & Rewards', group: 'Money' },
   { id: 'networth',  icon: 'fa-chart-line',   label: 'Net Worth' },
