@@ -3691,10 +3691,25 @@ input, select, textarea {
 .dd-merge-actions { display: flex; gap: var(--sp-2); }
 
 @media (max-width: 900px) {
-  .dd-search-wrap { max-width: none; }
+  /* The toolbar is a column here, where a 16rem basis would be a height. */
+  .dd-search-wrap { flex: 0 0 auto; max-width: none; }
   .dd-table { min-width: 48rem; }
   .dd-actions .btn-icon { opacity: 1; }
 }
+
+/* ---------- Library: suggested and finished ----------
+   Borrows the dictionary's table; these are the few things it lacks. */
+.md-table .md-title { font-weight: 600; color: var(--text-primary); }
+.md-table .md-notes {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.md-table .dd-actions .btn-sm { vertical-align: middle; margin-right: var(--sp-1); }
+.md-more { padding: var(--sp-4); text-align: center; }
+.md-pick-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text-primary); }
 
 /* ============================================================
    POINTS — rows that arrive from the ledger

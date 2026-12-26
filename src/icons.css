@@ -917,6 +917,9 @@
 .fa-ranking-star {
   --fa: "\e561";
 }
+.fa-music {
+  --fa: "\f001";
+}
 .fa-search {
   --fa: "\f002";
 }
@@ -952,6 +955,12 @@
 }
 .fa-tags {
   --fa: "\f02c";
+}
+.fa-book {
+  --fa: "\f02d";
+}
+.fa-bookmark {
+  --fa: "\f02e";
 }
 .fa-camera {
   --fa: "\f030";
@@ -1000,6 +1009,9 @@
 }
 .fa-calendar-days {
   --fa: "\f073";
+}
+.fa-shuffle {
+  --fa: "\f074";
 }
 .fa-comment {
   --fa: "\f075";
@@ -1127,6 +1139,9 @@
 .fa-hourglass-half {
   --fa: "\f252";
 }
+.fa-tv {
+  --fa: "\f26c";
+}
 .fa-calendar-check {
   --fa: "\f274";
 }
@@ -1204,6 +1219,9 @@
 }
 .fa-plane-departure {
   --fa: "\f5b0";
+}
+.fa-shapes {
+  --fa: "\f61f";
 }
 .fa-file-csv {
   --fa: "\f6dd";
