@@ -4,13 +4,15 @@
 // Routes, all authenticated by the phone's own bearer token:
 //
 //   POST /api/apple-health/sync               upload → public.health_ingest()
+//   POST /api/apple-health/routes             workout GPS routes → public.health_route_ingest()
 //   POST /api/apple-health/writeback/pull     weights still to write → public.health_writeback_pull()
 //   POST /api/apple-health/writeback/ack      what was written → public.health_writeback_ack()
 //   POST /api/apple-health/writeback/disable  the phone's switch off → public.health_writeback_disable()
 //
 // Each hashes the token and hands it to one database function, which resolves
 // the user from it and does everything in a single transaction. See
-// supabase/migrations/0009_health.sql and 0034_health_weight_writeback.sql.
+// supabase/migrations/0009_health.sql, 0034_health_weight_writeback.sql and
+// 0036_workout_routes.sql.
 //
 // There is deliberately no provisioning route and no CORS. The only client is
 // a native app; a browser has no business calling this.
@@ -26,9 +28,11 @@ import {
   bearerToken,
   dropWritebackEchoes,
   LIMITS,
+  ROUTE_LIMITS,
   routePath,
   ValidationError,
   validatePayload,
+  validateRoute,
   validateWritebackAck,
   validateWritebackPull,
 } from "./validate.js";
@@ -107,16 +111,27 @@ async function parse<T>(
   }
 }
 
+// Refusals a database function can answer with, besides a bad token.
+const REFUSALS: Record<string, number> = { conflict: 409, too_large: 413 };
+
 /** One RPC, mapped to the app's status contract. */
-async function call(fn: string, args: Record<string, unknown>): Promise<Response | { data: Record<string, unknown> }> {
+async function call(
+  fn: string,
+  args: Record<string, unknown>,
+  { logMessage = true } = {},
+): Promise<Response | { data: Record<string, unknown> }> {
   const { data, error } = await db.rpc(fn, args);
   if (error) {
     // Code and message only. Postgres error *details* can quote the failing
     // row, and a failing row here is somebody's heart rate.
-    console.error(fn, "failed", error.code, error.message);
+    console.error(fn, "failed", error.code, logMessage ? error.message : "");
     return json({ detail: "Internal server error" }, 500);
   }
-  if (!data?.ok) return json({ detail: "Invalid or revoked token" }, 401);
+  if (!data?.ok) {
+    const refused = REFUSALS[data?.error];
+    if (refused) return json({ detail: data.detail }, refused);
+    return json({ detail: "Invalid or revoked token" }, 401);
+  }
   return { data };
 }
 
@@ -139,6 +154,22 @@ async function sync(req: Request): Promise<Response> {
   const data = result.data;
   console.log("ingested", data.export_id, "received", data.received, "deleted", data.deleted, "echoes", dropped);
   return json(dropped ? { ...data, echoes_dropped: dropped } : data);
+}
+
+/** One part of a workout's GPS route, or routes to delete. Never answer 404
+ *  here: the app takes that as "no route support" and stops until its next build. */
+async function routes(req: Request): Promise<Response> {
+  const parsed = await parse(req, ROUTE_LIMITS.bodyBytes, validateRoute);
+  if (!parsed.ok) return parsed.response;
+  // A cast error's message quotes the value, and a value here is a place.
+  const result = await call("health_route_ingest", {
+    p_token_hash: parsed.tokenHash,
+    p_payload: parsed.body,
+  }, { logMessage: false });
+  if (result instanceof Response) return result;
+  const { completed, duplicates, deleted } = result.data;
+  console.log("route upload", "completed", completed, "duplicates", duplicates, "deleted", deleted);
+  return json(result.data);
 }
 
 async function writebackPull(req: Request): Promise<Response> {
@@ -177,6 +208,7 @@ async function writebackDisable(req: Request): Promise<Response> {
 
 const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
   "/api/apple-health/sync": sync,
+  "/api/apple-health/routes": routes,
   "/api/apple-health/writeback/pull": writebackPull,
   "/api/apple-health/writeback/ack": writebackAck,
   "/api/apple-health/writeback/disable": writebackDisable,

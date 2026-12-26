@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   validatePayload, bearerToken, routePath, ValidationError, LIMITS,
   isWritebackEcho, dropWritebackEchoes, validateWritebackPull, validateWritebackAck,
-  WRITEBACK_SYNC_PREFIX, WRITEBACK_LIMITS,
+  WRITEBACK_SYNC_PREFIX, WRITEBACK_LIMITS, validateRoute, ROUTE_LIMITS,
 } from '../supabase/functions/healthsync/validate.js';
 
 const metric = (over = {}) => ({
@@ -175,4 +175,72 @@ test('ack: kg is finite and in range, timestamps parse, ids are uuids, versions 
   ackRejects({ acks: [ack({ action: 'replace' })] }, /action/);
   ackRejects({ acks: Array.from({ length: WRITEBACK_LIMITS.acks + 1 }, () => ack()) }, /more than/);
   ackRejects(null, /body/);
+});
+
+// ── Workout routes ───────────────────────────────────────────────────────
+// Every point is invented and lies in the open ocean, around 0,0.
+
+const point = (over = {}) => ({
+  t: '2026-01-02T03:04:05.678Z', lat: 0.25, lon: -0.5, alt: 1.5, h_acc: 4, v_acc: 3, speed: 2.5, course: 90, ...over,
+});
+const routePart = (over = {}) => ({
+  device_id: 'dev-1', export_id: '6F9619FF-8B86-D011-B42D-00C04FC964FF',
+  route_id: 'healthkit:R1', workout_id: 'healthkit:W1',
+  start_at: '2026-01-02T03:04:05.678Z', end_at: '2026-01-02T03:30:00.000Z', source_name: 'Watch',
+  part: 1, parts: 1, points: [point()], deleted_route_ids: [], ...over,
+});
+const routeRejects = (input, pattern) =>
+  assert.throws(() => validateRoute(input), (e) => e instanceof ValidationError && pattern.test(e.message));
+
+test('route: a part as the app encodes it passes, and unknown fields do not survive', () => {
+  const out = validateRoute(routePart({ user_id: 'someone-else', points: [point({ note: 'x' })] }));
+  assert.equal(out.export_id, '6f9619ff-8b86-d011-b42d-00c04fc964ff');
+  assert.equal('user_id' in out, false);
+  assert.deepEqual(out.points, [point()]);
+});
+
+test('route: omitted and null optional values are the same, and so are equal instants', () => {
+  const bare = validateRoute(routePart({ start_at: undefined, end_at: undefined, source_name: undefined,
+    points: [{ t: '2026-01-02T03:04:05.678', lat: 0, lon: 0 }] }));
+  const nulls = validateRoute(routePart({ start_at: null, end_at: null, source_name: null,
+    points: [{ t: '2026-01-02T08:34:05.678+05:30', lat: 0, lon: 0, alt: null, h_acc: null, v_acc: null, speed: null, course: null }] }));
+  assert.deepEqual(bare, nulls);
+  assert.equal(bare.points[0].t, '2026-01-02T03:04:05.678Z');
+});
+
+test('route: a deletion-only body carries no route fields', () => {
+  const out = validateRoute({ device_id: 'dev-1', export_id: '6F9619FF-8B86-D011-B42D-00C04FC964FF', points: [], deleted_route_ids: ['healthkit:R1'] });
+  assert.deepEqual(Object.keys(out).sort(), ['deleted_route_ids', 'device_id', 'export_id']);
+});
+
+test('route: incomplete or contradictory requests are refused', () => {
+  routeRejects(routePart({ route_id: undefined }), /route_id/);
+  routeRejects(routePart({ workout_id: undefined }), /workout_id/);
+  routeRejects(routePart({ points: [] }), /points/);
+  routeRejects(routePart({ part: 0 }), /part/);
+  routeRejects(routePart({ part: 2 }), /part/);
+  routeRejects(routePart({ parts: undefined }), /parts/);
+  routeRejects(routePart({ parts: ROUTE_LIMITS.parts + 1 }), /parts/);
+  routeRejects(routePart({ export_id: 'nope' }), /export_id/);
+  routeRejects(routePart({ end_at: '2026-01-02T03:00:00.000Z' }), /before start_at/);
+  routeRejects({ device_id: 'dev-1', export_id: '6F9619FF-8B86-D011-B42D-00C04FC964FF' }, /needs a route part/);
+  routeRejects(routePart({ deleted_route_ids: ['a', 'a'] }), /duplicates/);
+  routeRejects(null, /body/);
+});
+
+test('route: limits', () => {
+  const points = (n) => Array.from({ length: n }, () => point());
+  const ids = (n) => Array.from({ length: n }, (_, i) => `healthkit:${i}`);
+  assert.equal(validateRoute(routePart({ points: points(ROUTE_LIMITS.points) })).points.length, ROUTE_LIMITS.points);
+  routeRejects(routePart({ points: points(ROUTE_LIMITS.points + 1) }), /more than/);
+  assert.equal(validateRoute(routePart({ deleted_route_ids: ids(ROUTE_LIMITS.deletedIds) })).deleted_route_ids.length, ROUTE_LIMITS.deletedIds);
+  routeRejects(routePart({ deleted_route_ids: ids(ROUTE_LIMITS.deletedIds + 1) }), /more than/);
+});
+
+test('route: a refused point names the field and never quotes the value', () => {
+  for (const bad of [{ lat: 90.125 }, { lon: -180.125 }, { lat: '0.125' }, { alt: Infinity }, { h_acc: -1.125 }, { speed: -1.125 }, { course: 360.125 }, { t: '2026-01-02' }]) {
+    const [field, value] = Object.entries(bad)[0];
+    assert.throws(() => validateRoute(routePart({ points: [point(), point(bad)] })), (e) =>
+      e instanceof ValidationError && e.message.startsWith(`points[1].${field}:`) && !e.message.includes(String(value)));
+  }
 });

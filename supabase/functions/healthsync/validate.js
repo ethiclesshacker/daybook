@@ -219,6 +219,106 @@ export function validateWritebackAck(input) {
   };
 }
 
+// ── Workout routes (0036_workout_routes.sql) ──────────────────────────────
+//
+// The limits are the app's contract: it splits a route into parts of 2,000
+// points and never sends more than 100,000 (checked in the database, which sees
+// all parts). A full part is about half a megabyte of JSON.
+//
+// Error messages name the field, never its value: a value here is a place.
+export const ROUTE_LIMITS = Object.freeze({
+  bodyBytes: 2 * 1024 * 1024,
+  points: 2000,
+  parts: 10000,
+  deletedIds: 2000,
+  deviceIdLength: 128,
+});
+
+/** An ISO-8601 instant in one canonical form. Without a zone it is read as UTC. */
+function utcInstant(value, path, { optional = false } = {}) {
+  if (optional && (value === undefined || value === null)) return null;
+  const match = typeof value === 'string'
+    && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(value);
+  const ms = match ? Date.parse(match[2] ? value : `${value}Z`) : NaN;
+  if (Number.isNaN(ms)) fail(path, 'must be an ISO-8601 timestamp');
+  return new Date(ms).toISOString();
+}
+
+function ranged(value, path, min, max, options) {
+  const n = number(value, path, options);
+  if (n !== null && (n < min || n > max)) fail(path, 'out of range');
+  return n;
+}
+
+function count(value, path, max) {
+  if (!Number.isInteger(value) || value < 1 || value > max) fail(path, `must be an integer from 1 to ${max}`);
+  return value;
+}
+
+/**
+ * Body of POST /api/apple-health/routes: one part of a route, a list of deleted
+ * routes, or both. Returns only known fields, with times and numbers normalised
+ * so that a retried part hashes the same in the database.
+ */
+export function validateRoute(input) {
+  const p = object(input, 'body');
+  const optional = { optional: true };
+
+  const exportId = text(p.export_id, 'export_id');
+  if (!UUID.test(exportId)) fail('export_id', 'must be a UUID');
+
+  const deletedIds = list(p.deleted_route_ids, 'deleted_route_ids');
+  if (deletedIds.length > ROUTE_LIMITS.deletedIds) fail('deleted_route_ids', `more than ${ROUTE_LIMITS.deletedIds}`);
+  deletedIds.forEach((id, i) => text(id, `deleted_route_ids[${i}]`, { max: LIMITS.idLength }));
+  if (new Set(deletedIds).size !== deletedIds.length) fail('deleted_route_ids', 'must not contain duplicates');
+
+  const out = {
+    device_id: text(p.device_id, 'device_id', { max: ROUTE_LIMITS.deviceIdLength }),
+    export_id: exportId.toLowerCase(),
+    deleted_route_ids: deletedIds,
+  };
+
+  const points = list(p.points, 'points');
+  const hasPart = points.length > 0
+    || ['route_id', 'workout_id', 'start_at', 'end_at', 'source_name', 'part', 'parts'].some((k) => (p[k] ?? null) !== null);
+  if (!hasPart) {
+    if (deletedIds.length === 0) fail('body', 'needs a route part or at least one deleted route id');
+    return out;
+  }
+
+  if (points.length === 0) fail('points', 'required');
+  if (points.length > ROUTE_LIMITS.points) fail('points', `more than ${ROUTE_LIMITS.points}`);
+  const parts = count(p.parts, 'parts', ROUTE_LIMITS.parts);
+  const start = utcInstant(p.start_at, 'start_at', optional);
+  const end = utcInstant(p.end_at, 'end_at', optional);
+  if (start && end && Date.parse(end) < Date.parse(start)) fail('end_at', 'is before start_at');
+
+  return {
+    ...out,
+    route_id: text(p.route_id, 'route_id', { max: LIMITS.idLength }),
+    workout_id: text(p.workout_id, 'workout_id', { max: LIMITS.idLength }),
+    start_at: start,
+    end_at: end,
+    source_name: text(p.source_name, 'source_name', optional),
+    part: count(p.part, 'part', parts),
+    parts,
+    points: points.map((raw, i) => {
+      const path = `points[${i}]`;
+      const q = object(raw, path);
+      return {
+        t: utcInstant(q.t, `${path}.t`),
+        lat: ranged(q.lat, `${path}.lat`, -90, 90),
+        lon: ranged(q.lon, `${path}.lon`, -180, 180),
+        alt: number(q.alt, `${path}.alt`, optional),
+        h_acc: ranged(q.h_acc, `${path}.h_acc`, 0, Infinity, optional),
+        v_acc: ranged(q.v_acc, `${path}.v_acc`, 0, Infinity, optional),
+        speed: ranged(q.speed, `${path}.speed`, 0, Infinity, optional),
+        course: ranged(q.course, `${path}.course`, 0, 360, optional),
+      };
+    }),
+  };
+}
+
 /** `Authorization: Bearer <token>` → token, or null. */
 export function bearerToken(header) {
   if (typeof header !== 'string') return null;
