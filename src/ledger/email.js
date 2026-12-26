@@ -1307,7 +1307,12 @@ const SENDER_RULES = [
       const merchant = payee && !isPaymentRail(payee) ? canonicalMerchant(payee) : null;
 
       const card = text.match(/\b(?:ending|xx+|ending with|no\.?)\s*(\d{4})\b/i);
-      const ref  = matchReference(text, /\b(?:ref(?:erence)?(?:\s*(?:no|id|number))?|txn(?:\s*id)?|transaction id)\s*[:.#-]?\s*([A-Za-z0-9]{6,24})\b/i);
+      const ref  = matchReference(text, /\b(?:ref(?:erence)?(?:\s*(?:no|id|number))?|txn(?:\s*id)?|transaction id)\s*[:.#-]?\s*([A-Za-z0-9]{6,24})\b/i)
+        // "UPI transaction reference no.: 123…", "RRN\n123…": the 12-digit number the
+        // payment app shows too, which is how a screenshot of its receipt finds this
+        // event. Debits only: a reversal quotes the number of the payment it undoes,
+        // and must not become that payment.
+        || (rail === 'UPI' && !credit ? matchReference(core, /\b(?:RRN|UPI(?:\s+transaction)?\s+ref(?:erence)?(?:\s*(?:no|id|number))?)[\s.:#-]*(?:is\s+)?(\d{12})\b/i) : null);
       const issuer = canonicalMerchant(m.from?.name || parseAddress(m.from).name || '', 'company');
 
       const occurred = resolveOccurredAt(m, text, ctx);

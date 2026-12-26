@@ -575,6 +575,7 @@ export const SOURCE_TYPES = [
   { id: 'manual',   label: 'Manual',   icon: 'fa-pen' },
   { id: 'card',     label: 'Card',     icon: 'fa-credit-card' },
   { id: 'health',   label: 'Health',   icon: 'fa-heart-pulse' },
+  { id: 'screenshot', label: 'Screenshot', icon: 'fa-mobile-screen' },
   { id: 'other',    label: 'Other',    icon: 'fa-circle-dot' },
 ];
 

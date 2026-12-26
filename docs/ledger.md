@@ -153,6 +153,38 @@ Three related rules:
 - **Your categories carry over.** Give one merchant the same category twice and
   the next charge gets it too.
 
+### Screenshots
+
+`npm run ledger:screenshots` files the screenshots PhotoCleaner hands it. Only
+Instagram and YouTube posts go to the model, with long numbers masked. Receipts,
+tickets, maps and shop pages are read by rule in `ledger/screens/read.js`, on the
+machine. A rule that is missing one part returns nothing, and the screenshot
+stays pending.
+
+**Payments.** Only a UPI receipt that shows success, one payee, one amount, a
+date with its time and the 12-digit UPI reference. `ledger/screens/match.js`
+then looks for the event the bank's mail already made:
+
+| It finds | It does |
+| --- | --- |
+| The same reference and amount | Attaches the screenshot to that event |
+| No reference to compare, the exact amount, and a name in common within 3 hours, or no name within 10 minutes | The same |
+| The same amount within 36 hours, but a different name, time or several events; or the same reference with another amount | A question in Review. Filed as a transfer, so it is in no spending total until answered |
+| Nothing, 2 days after the payment and with mail read since | An expense in Review |
+| Nothing yet, or a week the ledger has no events for | Nothing; tries again next run |
+
+**Tickets.** A booked flight, train or show is an event on its own day,
+`scheduled`, without an amount, linked to its purchase by the booking reference.
+
+**Finished or not.** The `sources` row for a screenshot (`source_type`
+`screenshot`) says it was filed, so it is filed once. Until its event is out of
+Review, and a ticket's day has passed, the screenshot is left out of the results
+and PhotoCleaner offers it again; then it is reported and marked. If the event
+was dismissed or deleted it is reported without the mark.
+
+A post in which nothing was found is reported with the routes that looked
+(`tried`), so a route added later sees it once more.
+
 ### Line items
 
 An amount says a meal cost ₹149. It does not say it was rajma chawal.

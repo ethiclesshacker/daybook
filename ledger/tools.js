@@ -1461,6 +1461,47 @@ export const TOOLS = {
     },
   },
 
+  search_saved: {
+    readOnly: true,
+    description: 'His wishlist (products he wants) and saved places (cafes, restaurants, sights to visit), mostly read off '
+      + 'his screenshots. Use for "what was that lamp I saved", "what is on my wishlist", "places to try by the lake". '
+      + 'Newest first. `posted_by` is the account that posted it; `price` is what it cost when saved, not today.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['product', 'place'], description: 'product = the wishlist. Leave out for both.' },
+        query: { type: 'string', description: 'Part of a name, a shop, an area, a note, or who posted it.' },
+        limit: { type: 'integer', default: 50 },
+        offset: { type: 'integer', default: 0 },
+      },
+    },
+    handler: async args => rpc('saved_list', {
+      p_kind: args.kind ?? null, p_query: args.query ?? null,
+      p_limit: args.limit ?? 50, p_offset: args.offset ?? 0, p_user_id: await resolveUserId(),
+    }),
+  },
+
+  add_saved: {
+    description: 'Save a product to the wishlist or a place to visit: "add X to my wishlist", "save that cafe". Not for things '
+      + 'already bought or places already visited, and films or books go to add_media. One already there is recognised, not '
+      + 'repeated (`created` is false).',
+    parameters: {
+      type: 'object', required: ['kind', 'name'],
+      properties: {
+        kind: { type: 'string', enum: ['product', 'place'] },
+        name: { type: 'string' },
+        location: { type: 'string', description: 'The shop that sells it, or the area the place is in.' },
+        price: { type: 'number', description: 'In rupees, for a product, only if known.' },
+        url: { type: 'string', description: 'http(s) link, only if he gave one.' },
+        notes: { type: 'string', description: 'Why he wants it, or who told him about it.' },
+      },
+    },
+    handler: async args => rpc('saved_add', {
+      p_kind: args.kind, p_name: args.name, p_location: args.location ?? null, p_price: args.price ?? null, p_url: args.url ?? null,
+      p_saved_on: localDateISO(new Date(), config.timeZone), p_source: 'hermes', p_notes: args.notes ?? null, p_user_id: await resolveUserId(),
+    }),
+  },
+
   get_review_queue: {
     readOnly: true,
     description: 'Events the system is unsure about, for confirming, correcting, merging or dismissing.',
