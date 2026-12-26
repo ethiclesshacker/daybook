@@ -32,6 +32,7 @@ import { lookupBarcode } from './nutrition/databases.js';
 import { curatedLookup } from './nutrition/curated.js';
 import { matchINDB } from './nutrition/indb.js';
 import { resolveSettings } from '../src/settings-schema.js';
+import { KINDS } from '../src/media/core.js';
 import { CATEGORIES, EVENT_TYPES, SUBTYPES, canonicalCategory, canonicalSubtype } from '../src/ledger/taxonomy.js';
 
 // The vocabulary a write may use. Enums in the schemas so the model sees them,
@@ -165,6 +166,8 @@ const DATE_RANGE = {
   description: 'today, yesterday, this week, last week, this month, last month, this year, "last N days", '
     + 'a single YYYY-MM-DD, or an explicit span "YYYY-MM-DD..YYYY-MM-DD".',
 };
+
+const MEDIA_KIND = { type: 'string', enum: KINDS.map(k => k.id), description: 'tv covers series, anime and shows.' };
 
 export const TOOLS = {
   search_events: {
@@ -1379,6 +1382,83 @@ export const TOOLS = {
       + 'Use it to tell "no data that day" from "that metric is not being synced", and to find exact type names.',
     parameters: { type: 'object', properties: {} },
     handler: async () => rpc('health_catalog', { p_user_id: await resolveUserId() }),
+  },
+
+  search_media: {
+    readOnly: true,
+    description: 'The media library: movies, TV shows, books and songs suggested to him, and the ones he has finished. '
+      + 'Use for "what should I watch", "have I seen X", "what did Y recommend", "what did I read this year". '
+      + 'An item with a `log` is finished: each entry is one viewing or reading, with date, rating out of 10 and place.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Part of a title, a creator, or who suggested it.' },
+        state: { type: 'string', enum: ['library', 'done', 'all'], default: 'all', description: 'library = suggested, not finished yet.' },
+        kind: MEDIA_KIND,
+        limit: { type: 'integer', default: 50 },
+        offset: { type: 'integer', default: 0 },
+      },
+    },
+    handler: async args => rpc('media_list', {
+      p_state: args.state ?? 'all', p_kind: args.kind ?? null, p_query: args.query ?? null,
+      p_limit: args.limit ?? 50, p_offset: args.offset ?? 0, p_user_id: await resolveUserId(),
+    }),
+  },
+
+  add_media: {
+    description: 'Save a suggestion to the library: "Meera said I should watch X", "add X to my reading list". '
+      + 'Record who suggested it whenever he says. A title already there is recognised, not repeated '
+      + '(`created` is false; a `log` on it means he has already finished it, so say so).',
+    parameters: {
+      type: 'object', required: ['kind', 'title'],
+      properties: {
+        kind: MEDIA_KIND,
+        title: { type: 'string', description: 'The official title.' },
+        year: { type: 'integer', description: 'Release year, only if known. It separates remakes.' },
+        creator: { type: 'string', description: 'Author, artist or director.' },
+        suggested_by: { type: 'string', description: 'Who suggested it. Leave out if he did not say.' },
+        suggested_on: { type: 'string', description: 'YYYY-MM-DD. Defaults to today.' },
+        notes: { type: 'string' },
+      },
+    },
+    handler: async args => rpc('media_add', {
+      p_kind: args.kind, p_title: args.title, p_year: args.year ?? null, p_creator: args.creator ?? null,
+      p_suggested_by: args.suggested_by ?? null,
+      p_suggested_on: args.suggested_on ?? localDateISO(new Date(), config.timeZone),
+      p_source: 'hermes', p_notes: args.notes ?? null, p_user_id: await resolveUserId(),
+    }),
+  },
+
+  finish_media: {
+    description: 'Mark something watched, read or listened to: "watched X last night, 8/10". It leaves the library and '
+      + 'keeps who suggested it. Give item_id from search_media when it is there; otherwise kind and title, and it is '
+      + 'added and finished in one step. Watching it again on another day adds an entry; the same day corrects that entry.',
+    parameters: {
+      type: 'object',
+      properties: {
+        item_id: { type: 'string', description: 'From search_media.' },
+        kind: MEDIA_KIND,
+        title: { type: 'string', description: 'Used with kind when there is no item_id.' },
+        finished_on: { type: 'string', description: 'YYYY-MM-DD, or "unknown" when he does not remember. Defaults to today.' },
+        rating: { type: 'number', description: 'Out of 10, only if he gave one.' },
+        place: { type: 'string', description: 'Cinema or service: PVR, Netflix, Kindle.' },
+        seats: { type: 'integer', description: 'Tickets, for a cinema visit.' },
+        notes: { type: 'string', description: 'His reaction, or who he was with.' },
+      },
+    },
+    handler: async (args) => {
+      const userId = await resolveUserId();
+      let id = args.item_id;
+      if (!id) {
+        if (!args.kind || !args.title) throw new Error('finish_media needs item_id, or kind and title.');
+        id = (await rpc('media_add', { p_kind: args.kind, p_title: args.title, p_source: 'hermes', p_user_id: userId })).id;
+      }
+      const day = args.finished_on ?? localDateISO(new Date(), config.timeZone);
+      return rpc('media_finish', {
+        p_item_id: id, p_finished_on: day === 'unknown' ? null : day, p_rating: args.rating ?? null,
+        p_place: args.place ?? null, p_seats: args.seats ?? null, p_notes: args.notes ?? null, p_user_id: userId,
+      });
+    },
   },
 
   get_review_queue: {

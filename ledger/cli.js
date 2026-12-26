@@ -8,6 +8,7 @@
 //   node ledger/cli.js summarize  [--period day|week|month] [--date YYYY-MM-DD]
 //   node ledger/cli.js tool NAME  '{"json":"args"}'
 //   node ledger/cli.js tools-manifest   (the tools as a JSON-Schema function list)
+//   node ledger/cli.js media-import <file.json> [--dry-run]
 //   node ledger/cli.js users
 //   node ledger/cli.js purge      [--days 90]
 //   node ledger/cli.js reset      --yes   (deletes every event and source)
@@ -81,6 +82,13 @@ const COMMANDS = {
     }
     const payload = args._[1] ? JSON.parse(args._[1]) : {};
     console.log(JSON.stringify(await runTool(name, payload), null, 2));
+  },
+
+  async 'media-import'() {
+    const { importMedia } = await import('./jobs/import-media.js');
+    // `--dry-run list.json` parses as dryRun: 'list.json'.
+    const file = args._[0] ?? (typeof args.dryRun === 'string' ? args.dryRun : undefined);
+    console.log(JSON.stringify(await importMedia(file, { dryRun: Boolean(args.dryRun) }), null, 2));
   },
 
   // The function-calling manifest, generated rather than hand-kept: a tool

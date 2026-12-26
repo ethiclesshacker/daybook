@@ -19,6 +19,7 @@ const VIEWS = {
   food:      () => import('./food.js'),
   dishes:    () => import('./dishes.js'),
   health:    () => import('./health.js'),
+  media:     () => import('./media.js'),
   settings:  () => import('./settings.js'),
 };
 

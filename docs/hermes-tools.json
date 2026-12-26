@@ -1479,6 +1479,152 @@
   {
     "type": "function",
     "function": {
+      "name": "search_media",
+      "description": "The media library: movies, TV shows, books and songs suggested to him, and the ones he has finished. Use for \"what should I watch\", \"have I seen X\", \"what did Y recommend\", \"what did I read this year\". An item with a `log` is finished: each entry is one viewing or reading, with date, rating out of 10 and place.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Part of a title, a creator, or who suggested it."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "library",
+              "done",
+              "all"
+            ],
+            "default": "all",
+            "description": "library = suggested, not finished yet."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "tv",
+              "book",
+              "song",
+              "other"
+            ],
+            "description": "tv covers series, anime and shows."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "add_media",
+      "description": "Save a suggestion to the library: \"Meera said I should watch X\", \"add X to my reading list\". Record who suggested it whenever he says. A title already there is recognised, not repeated (`created` is false; a `log` on it means he has already finished it, so say so).",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "kind",
+          "title"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "tv",
+              "book",
+              "song",
+              "other"
+            ],
+            "description": "tv covers series, anime and shows."
+          },
+          "title": {
+            "type": "string",
+            "description": "The official title."
+          },
+          "year": {
+            "type": "integer",
+            "description": "Release year, only if known. It separates remakes."
+          },
+          "creator": {
+            "type": "string",
+            "description": "Author, artist or director."
+          },
+          "suggested_by": {
+            "type": "string",
+            "description": "Who suggested it. Leave out if he did not say."
+          },
+          "suggested_on": {
+            "type": "string",
+            "description": "YYYY-MM-DD. Defaults to today."
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "finish_media",
+      "description": "Mark something watched, read or listened to: \"watched X last night, 8/10\". It leaves the library and keeps who suggested it. Give item_id from search_media when it is there; otherwise kind and title, and it is added and finished in one step. Watching it again on another day adds an entry; the same day corrects that entry.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "From search_media."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "tv",
+              "book",
+              "song",
+              "other"
+            ],
+            "description": "tv covers series, anime and shows."
+          },
+          "title": {
+            "type": "string",
+            "description": "Used with kind when there is no item_id."
+          },
+          "finished_on": {
+            "type": "string",
+            "description": "YYYY-MM-DD, or \"unknown\" when he does not remember. Defaults to today."
+          },
+          "rating": {
+            "type": "number",
+            "description": "Out of 10, only if he gave one."
+          },
+          "place": {
+            "type": "string",
+            "description": "Cinema or service: PVR, Netflix, Kindle."
+          },
+          "seats": {
+            "type": "integer",
+            "description": "Tickets, for a cinema visit."
+          },
+          "notes": {
+            "type": "string",
+            "description": "His reaction, or who he was with."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "get_review_queue",
       "description": "Events the system is unsure about, for confirming, correcting, merging or dismissing.",
       "parameters": {
