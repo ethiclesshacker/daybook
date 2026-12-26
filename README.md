@@ -64,6 +64,7 @@ npm run ledger:ingest                 # the real thing
 npm run ledger:ingest -- --backfill-days 30   # rescan a window, ignoring the checkpoint
 npm run ledger:summarize -- --period day
 npm run ledger:costs                  # what the model has cost, from a local ledger
+npm run ledger:screenshots -- pending.jsonl results.json   # file titles from new social screenshots into the Library (PhotoCleaner writes and reads the files)
 npm run ledger:tool -- search_events '{"query":"amazon","date_range":"last 30 days"}'
 npm run ledger:purge                  # drop old cached snippets, close stuck runs (also nightly, after the summary)
 npm run ledger:tools-manifest         # regenerate docs/hermes-tools.json from the tool registry
