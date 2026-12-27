@@ -201,6 +201,31 @@ export function getDailySummary(userId, date) {
   return rpc('ledger_get_daily_summary', { p_date: date, p_user_id: userId });
 }
 
+/** Every row of a query, past PostgREST's page limit. `query` builds it afresh for each page. */
+async function allRows(label, query) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await query().range(rows.length, rows.length + 999);
+    if (error) throw new Error(`${label}: ${error.message}`);
+    if (!data?.length) return rows;
+    rows.push(...data);
+  }
+}
+
+/** When each day in [from, before) was summarised, and over how many events. */
+export function summaryStamps(userId, from, before) {
+  return allRows('summaryStamps', () => db().from('daily_summaries')
+    .select('date, event_count, generated_at, prose_failed:metadata->prose_failed')
+    .eq('user_id', userId).gte('date', from).lt('date', before).order('date'));
+}
+
+/** When each event in [from, before) happened and was last changed, dismissed ones included. */
+export function eventStamps(userId, from, before) {
+  return allRows('eventStamps', () => db().from('events')
+    .select('occurred_at, updated_at, status')
+    .eq('user_id', userId).gte('occurred_at', from).lt('occurred_at', before).order('occurred_at').order('id'));
+}
+
 /**
  * Make a Points row for every new spend on the points card, labelled by the
  * merchant rules. Idempotent: a second call finds nothing to do.

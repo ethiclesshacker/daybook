@@ -1,15 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Daily summaries: 23:40, and again at 09:15 the next morning.
+  Nutrition, then the daily summaries: 23:40, and again at 08:30 the next
+  morning.
+
+  One job, because the summary quotes the calories the nutrition step prices.
+  As two jobs with their own clocks, a slow run or a Mac waking up could put
+  them in the wrong order. Nutrition prices the dishes that arrived by email
+  and any that inline pricing could not settle; it is a no-op when nothing is
+  pending. If it fails the summary still runs, and the job still exits with
+  its status so `launchctl list` shows it.
 
   The second run is not a duplicate. A laptop is not a server: on any night the
   lid is shut, the 23:40 run fires late, and by then "today" is a different day
   — the day it was meant to summarise would never get one.
 
   So the daily job does not summarise "today". It repairs the last seven days:
-  any day with events whose summary is missing or has gone stale is
-  regenerated, and a day with no events is left alone rather than given an
-  empty summary. That makes it idempotent and self-healing after a gap of any
+  any day whose summary is missing, or was written from values that have since
+  changed, is regenerated, and so are older days whose events were corrected.
+  A day with no events is left alone rather than given an empty summary. That makes it idempotent and self-healing after a gap of any
   length, and makes the morning run a cheap no-op when nothing was missed.
 
   The snippet purge rides on the same schedule: sources keep a 300-character
@@ -26,13 +34,13 @@
   <array>
     <string>/bin/zsh</string>
     <string>-lc</string>
-    <string>cd /Users/aadityavs/projects/daybook &amp;&amp; npm run ledger:summarize -- --period day --days 7 &amp;&amp; npm run ledger:purge</string>
+    <string>cd /Users/aadityavs/projects/daybook || exit 1; npm run ledger:nutrition; nutrition=$?; npm run ledger:summarize -- --period day --days 7 &amp;&amp; npm run ledger:purge &amp;&amp; exit $nutrition</string>
   </array>
 
   <key>StartCalendarInterval</key>
   <array>
     <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>40</integer></dict>
-    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>30</integer></dict>
   </array>
 
   <key>StandardOutPath</key>

@@ -204,7 +204,7 @@ npm run ledger:ingest
 
 To run it on a schedule, edit the paths in `ledger/launchd/*.plist`, copy them
 to `~/Library/LaunchAgents/` and `launchctl load` each one. Ingestion every 15
-minutes, daily summary at 23:40, retrospectives weekly and monthly.
+minutes, nutrition then the daily summary at 23:40 and 08:30, retrospectives weekly and monthly.
 
 `OPENAI_API_KEY` and `OPENAI_MODEL` are optional. Without them the deterministic
 layers still produce a ledger and genuinely ambiguous mail lands in the review
