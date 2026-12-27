@@ -704,9 +704,9 @@ calories), ask the resolver — with a one-call budget — about any dish that i
 still new, and read the meal back. The receipt carries a `nutrition` block:
 `kcal`, `protein_g`, `basis` and `dishes_priced`, so the assistant can answer
 "logged, ~510 kcal" in one breath. When `basis` is `none` the honest answer is
-"logged, calories pending". The `dev.aadityavs.ledger.nutrition` launchd job
-(09:20 and 23:45) prices what email brought in and anything inline pricing
-could not settle.
+"logged, calories pending". The nutrition step of the
+`dev.aadityavs.ledger.summary` launchd job (08:30 and 23:40) prices what email
+brought in and anything inline pricing could not settle.
 
 #### The dictionary is yours to edit — and to merge
 
@@ -825,6 +825,7 @@ npm run ledger:probe -- --days 7 --limit 100   # dry run: no database, no model 
 npm run ledger:ingest                          # the real thing
 npm run ledger:ingest -- --backfill-days 30    # rescan a window, ignoring the checkpoint
 npm run ledger:summarize -- --period day       # or week / month
+npm run ledger:summarize -- --period day --dry-run   # which days it would rewrite; no model, no writes
 npm run ledger:costs -- --days 30              # what the model has cost
 npm run ledger:tool -- get_review_queue '{}'
 npm run ledger:models -- --filter luna         # what OPENAI_MODEL can be set to
@@ -835,6 +836,16 @@ npm run ledger:reset -- --yes                  # delete every event and source; 
 
 Always through the npm scripts: they are what load `.env` and `.env.ledger`.
 A bare `node ledger/cli.js` finds no keys and says so.
+
+### Keeping summaries current
+
+A daily run rebuilds the digest of each of the last seven days and compares it
+with the one stored in the row's `sections`. If a value differs, the summary is
+rewritten; if not, the model is not called. Beyond seven days, and up to a
+year back, it looks only at days with an event edited since the summary was
+written or a different number of events, and rewrites at most ten of those per
+run. Steps or sleep that arrive more than a week late do not touch an event, so
+they need a wider window by hand: `--days 30` compares every day in it.
 
 ### Backfilling
 
@@ -849,8 +860,9 @@ reach the model, and which senders the rules missed — the last of which is a
 to-do list for new rules.
 
 Scheduling is launchd; see `ledger/launchd/`. Ingestion runs every 15 minutes,
-the daily summary at 23:40 (and again at 09:15, with the snippet purge riding
-on the same run), retrospectives weekly and monthly. Every ingestion run
+retrospectives weekly and monthly. One job at 23:40 and 08:30 runs nutrition,
+the daily summary and the snippet purge in that order, because the summary
+quotes the calories nutrition prices. Every ingestion run
 writes an `ingestion_runs` row and always closes it — `failed` when it
 crashed — so a row still `running` means the process itself died.
 

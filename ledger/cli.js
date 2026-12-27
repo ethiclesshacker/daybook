@@ -5,7 +5,7 @@
 //   node ledger/cli.js probe      [--days 7] [--limit 50] [--account KEY] [-v] [--json]
 //   node ledger/cli.js ingest     [--account KEY] [--dry-run] [--backfill-days 30] [--limit N]
 //                                 (exits 1 if a run failed, 2 if one was partial)
-//   node ledger/cli.js summarize  [--period day|week|month] [--date YYYY-MM-DD]
+//   node ledger/cli.js summarize  [--period day|week|month] [--date YYYY-MM-DD] [--dry-run]
 //   node ledger/cli.js tool NAME  '{"json":"args"}'
 //   node ledger/cli.js tools-manifest   (the tools as a JSON-Schema function list)
 //   node ledger/cli.js media-import <file.json> [--dry-run]

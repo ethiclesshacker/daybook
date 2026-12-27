@@ -12,10 +12,10 @@
 // derived artefact either way.
 // ======================================================
 
+import { isDeepStrictEqual } from 'node:util';
 import { config } from '../config.js';
 import { chat, redactSecrets } from '../extract/openai.js';
-import { searchEvents, getDailySummary, upsertDailySummary, upsertPeriodSummary,
-         setting, resolveUserId, lifeDays } from '../db.js';
+import * as database from '../db.js';
 import { buildDigest, renderDigestText, lifeSection } from '../../src/ledger/summary.js';
 import { dayStartISO, formatDayHeading, localDateISO, shiftISO, startOfWeek } from '../../src/ledger/dates.js';
 
@@ -36,9 +36,18 @@ Rules:
 - Rupees in whole numbers with Indian grouping (₹1,858, never ₹94.58). Categories in plain words (food delivery, not food_delivery); never name a payment method (card_transaction, upi_payment) as what money was spent on.
 - Second person, plain language, no motivational commentary. ${maxWords} words maximum.`;
 
-export async function summarize(options = {}) {
-  const userId = await resolveUserId();
-  const timeZone = (await setting(userId, 'ledger_timezone', config.timeZone)) || config.timeZone;
+// How far back a corrected event still refreshes its day, and how many of those
+// older days one run may rewrite. The rest wait for the next run.
+const LOOKBACK_DAYS = 365;
+const MAX_OLD_REFRESHES = 10;
+
+/** `deps` replaces the database calls (`db`) and the model (`chat`) in tests. */
+export async function summarize(options = {}, deps = {}) {
+  const db = { ...database, ...(deps.db || {}) };
+  const ask = deps.chat || (config.llm.enabled && config.llm.apiKey ? chat : null);
+  const dryRun = Boolean(options.dryRun);
+  const userId = await db.resolveUserId();
+  const timeZone = (await db.setting(userId, 'ledger_timezone', config.timeZone)) || config.timeZone;
   const period = options.period || 'day';
 
   // A laptop is not a server. The daily job fires at 23:40, and on any night
@@ -46,10 +55,12 @@ export async function summarize(options = {}) {
   // and the day it was meant to summarise never gets one.
   //
   // So the default daily run is not "summarise today", it is "make the last
-  // few days correct": any day with events whose summary is missing or has
-  // gone stale gets regenerated. Idempotent, and self-repairing after a gap.
+  // few days correct": any day whose summary is missing, or was written from
+  // values that have changed since, gets regenerated. Idempotent, and
+  // self-repairing after a gap.
+  const ctx = { db, ask, userId, timeZone, dryRun };
   if (period === 'day' && !options.date) {
-    return catchUpDays(userId, timeZone, parseInt(options.days ?? '7', 10));
+    return catchUpDays(ctx, parseInt(options.days ?? '7', 10));
   }
 
   const { start, end, label } = resolvePeriod(period, {
@@ -57,14 +68,17 @@ export async function summarize(options = {}) {
     today: localDateISO(new Date(), timeZone),
     current: Boolean(options.current),
   });
-  return summarizePeriod(userId, timeZone, period, start, end, label);
+  const digest = await readDigest(ctx, start, end);
+  if (dryRun) return { period, start, end, dry_run: true, event_count: digest.event_count };
+  return writeSummary(ctx, period, start, end, label, digest);
 }
 
-async function summarizePeriod(userId, timeZone, period, start, end, label) {
+/** Everything a summary of these local dates is written from. */
+async function readDigest({ db, userId, timeZone }, start, end) {
   const from = dayStartISO(start, timeZone);
   const to = dayStartISO(shiftISO(end, 1), timeZone);
 
-  const response = await searchEvents(userId, {
+  const response = await db.searchEvents(userId, {
     p_from: from, p_to: to, p_limit: 1000, p_ascending: true,
   });
   const events = response?.events || [];
@@ -74,13 +88,17 @@ async function summarizePeriod(userId, timeZone, period, start, end, label) {
   // What the sensors and the food log say about the same days. A summary
   // without it still stands, so a failure here is recorded, not fatal.
   try {
-    digest.body = lifeSection(await lifeDays(userId, start, end) || []);
+    digest.body = lifeSection(await db.lifeDays(userId, start, end) || []);
   } catch (error) {
     digest.body = { recorded: false, error: error.message };
   }
+  return digest;
+}
+
+async function writeSummary({ db, ask, userId, timeZone }, period, start, end, label, digest) {
   const deterministic = renderDigestText(digest, { label, timeZone });
 
-  const { text, generatedBy, proseError } = await writeProse(deterministic, digest, label, PROSE_WORDS[period] ?? PROSE_WORDS.week);
+  const { text, generatedBy, proseError } = await writeProse(ask, deterministic, digest, label, PROSE_WORDS[period] ?? PROSE_WORDS.week);
 
   const metadata = {
     generated_from: 'events',
@@ -92,11 +110,11 @@ async function summarizePeriod(userId, timeZone, period, start, end, label) {
   };
 
   if (period === 'day') {
-    const result = await upsertDailySummary(userId, start, text, digest, generatedBy, metadata);
+    const result = await db.upsertDailySummary(userId, start, text, digest, generatedBy, metadata);
     return { period, date: start, generated_by: generatedBy, event_count: digest.event_count, summary: text, stored: Boolean(result) };
   }
 
-  const result = await upsertPeriodSummary(userId, period === 'week' ? 'week' : 'month',
+  const result = await db.upsertPeriodSummary(userId, period === 'week' ? 'week' : 'month',
                                            start, end, text, digest, generatedBy, metadata);
   return { period, start, end, generated_by: generatedBy, event_count: digest.event_count, summary: text, stored: Boolean(result) };
 }
@@ -106,15 +124,12 @@ async function summarizePeriod(userId, timeZone, period, start, end, label) {
  * failure — a summary that reads a little flat is strictly better than a run
  * that produced none.
  */
-async function writeProse(deterministic, digest, label, maxWords = 120) {
-  if (!config.llm.enabled || !config.llm.apiKey) {
-    return { text: deterministic, generatedBy: 'deterministic' };
-  }
-  if (!digest.event_count) {
+async function writeProse(ask, deterministic, digest, label, maxWords = 120) {
+  if (!ask || !digest.event_count) {
     return { text: deterministic, generatedBy: 'deterministic' };
   }
 
-  const { ok, content, error } = await chat({
+  const { ok, content, error } = await ask({
     job: 'summarize:prose',
     messages: [
       { role: 'system', content: prosePrompt(maxWords) },
@@ -138,36 +153,104 @@ async function writeProse(deterministic, digest, label, maxWords = 120) {
 }
 
 /**
- * Regenerate every day in the window that needs it.
+ * Regenerate every recent day that needs it, and older ones whose events were
+ * corrected after their summary was written.
  *
- * A day with no events is left alone rather than given an empty summary —
- * silence is the honest record of a day the ledger knows nothing about, and
- * writing "nothing happened" would claim more than we know.
+ * Recent days are always compared, because steps and calories arrive without
+ * touching an event. Older days are compared only when an event says so.
  */
-async function catchUpDays(userId, timeZone, days) {
+async function catchUpDays(ctx, days) {
+  const { db, userId, timeZone, dryRun } = ctx;
   const today = localDateISO(new Date(), timeZone);
+  const window = Math.max(days, 1);
   const done = [];
   const skipped = [];
+  const visit = async (date) => {
+    const { result, skip } = await refreshDay(ctx, date);
+    if (result) done.push(result); else skipped.push({ date, reason: skip });
+    return Boolean(result);
+  };
 
-  for (let i = 0; i < Math.max(days, 1); i++) {
-    const date = shiftISO(today, -i);
-    const existing = await getDailySummary(userId, date);
+  for (let i = 0; i < window; i++) await visit(shiftISO(today, -i));
 
-    if (!existing?.live_event_count) { skipped.push({ date, reason: 'no events' }); continue; }
-    // A summary written before the body section existed is rewritten once.
-    const lacksBody = existing.summary && !existing.sections?.body;
-    // So is one whose prose failed: it is the fallback, not the summary.
-    const proseFailed = existing.summary && proseFailedSummary(existing);
-    if (existing.summary && !existing.stale && !lacksBody && !proseFailed) {
-      skipped.push({ date, reason: 'already current' }); continue;
-    }
+  const from = shiftISO(today, -LOOKBACK_DAYS);
+  const before = shiftISO(today, 1 - window);   // the oldest day already visited
+  const corrected = before > from ? correctedDays(
+    await db.summaryStamps(userId, from, before),
+    await db.eventStamps(userId, dayStartISO(from, timeZone), dayStartISO(before, timeZone)),
+    timeZone) : [];
 
-    done.push(await summarizeOneDay(userId, timeZone, date,
-      !existing.summary ? 'missing' : existing.stale ? 'stale'
-      : proseFailed ? 'prose generation failed' : 'no body section'));
+  let refreshed = 0;
+  let visited = 0;
+  for (const date of corrected) {
+    if (refreshed >= MAX_OLD_REFRESHES) break;
+    visited++;
+    if (await visit(date)) refreshed++;
   }
 
-  return { period: 'day', mode: 'catch-up', window_days: days, generated: done, skipped };
+  return { period: 'day', mode: 'catch-up', ...(dryRun ? { dry_run: true } : {}), window_days: days,
+           older_days_left: corrected.length - visited, generated: done, skipped };
+}
+
+/**
+ * The summarised days whose events moved on without them, newest first: one
+ * edited since, a different number of them (moved, dismissed or deleted), or
+ * prose still owed. Only a shortlist; refreshDay() compares the values.
+ */
+export function correctedDays(summaries, events, timeZone) {
+  const byDay = new Map();
+  for (const event of events) {
+    const date = localDateISO(event.occurred_at, timeZone);
+    const day = byDay.get(date) || { live: 0, updated: 0 };
+    if (event.status !== 'dismissed') day.live++;
+    day.updated = Math.max(day.updated, Date.parse(event.updated_at));
+    byDay.set(date, day);
+  }
+  return summaries.filter(row => {
+    const day = byDay.get(row.date) || { live: 0, updated: 0 };
+    return row.prose_failed || day.live !== row.event_count || day.updated > Date.parse(row.generated_at);
+  }).map(row => row.date).sort().reverse();
+}
+
+/** Rewrite one day if what it was written from has changed. */
+async function refreshDay(ctx, date) {
+  const existing = await ctx.db.getDailySummary(ctx.userId, date);
+
+  // A day with no events is left alone rather than given an empty summary:
+  // writing "nothing happened" would claim more than we know. But one that was
+  // summarised and has since lost its events must not keep describing them.
+  if (!existing?.live_event_count && !existing?.summary) return { skip: 'no events' };
+
+  const digest = await readDigest(ctx, date, date);
+  const reason = !existing.summary ? 'missing'
+    : existing.stale ? 'stale'
+    : proseFailedSummary(existing) ? 'prose generation failed'
+    : !existing.sections?.body ? 'no body section'   // written before it existed
+    : !sameValues(existing.sections, digest) ? 'values changed' : null;
+  if (!reason) return { skip: 'already current' };
+  // A failed read is not a change. Keep what is stored and look again next run.
+  if (existing.summary && digest.body.error) return { skip: 'body data could not be read' };
+
+  if (ctx.dryRun) return { result: { period: 'day', date, event_count: digest.event_count, regenerated_because: reason } };
+  const { label } = resolvePeriod('day', { date, today: date });
+  return { result: { ...await writeSummary(ctx, 'day', date, date, label, digest), regenerated_because: reason } };
+}
+
+/**
+ * Whether a stored digest (the row's `sections`) says the same as a fresh one.
+ * Ids, confidence scores and list order can change without changing a word of
+ * the summary, so they do not count.
+ */
+export function sameValues(stored, fresh) {
+  const plain = value => {
+    if (Array.isArray(value)) return value.map(plain).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.keys(value).sort()
+      .filter(key => !['id', 'event_id', 'events', 'confidence'].includes(key))
+      .map(key => [key, plain(value[key])]));
+  };
+  // Through JSON first: the stored one has been, and lost its undefineds there.
+  return isDeepStrictEqual(plain(stored), plain(JSON.parse(JSON.stringify(fresh))));
 }
 
 /**
@@ -178,12 +261,6 @@ export function proseFailedSummary(row) {
   if (!row) return false;
   if (row.metadata?.prose_failed) return true;
   return /\(Prose generation failed\b/.test(row.summary || '');
-}
-
-async function summarizeOneDay(userId, timeZone, date, reason) {
-  const { start, end, label } = resolvePeriod('day', { date, today: date });
-  const result = await summarizePeriod(userId, timeZone, 'day', start, end, label);
-  return { ...result, regenerated_because: reason };
 }
 
 // ── Period arithmetic, in the user's zone ──────────────
