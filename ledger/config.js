@@ -91,7 +91,7 @@ export const config = {
     // Set this to the exact model id you want. `node ledger/cli.js models`
     // lists what the key can actually reach, so a wrong value shows up as a
     // list of right ones rather than a silent fallback.
-    model: process.env.OPENAI_MODEL || 'gpt-5.6-luna',
+    model: process.env.OPENAI_MODEL || 'gpt-6-luna',
     baseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
     // Re-read what the sender rules made of each mail (extract/second-look.js).
     secondLook: flag('LEDGER_SECOND_LOOK', true),

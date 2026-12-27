@@ -2,6 +2,11 @@
   "//": "USD per 1,000,000 tokens, from the OpenAI pricing page. Edit when rates change — costs are computed at read time, so the whole recorded history re-values itself.",
   "//context": "Long-context rates apply above long_context_threshold prompt tokens. This pipeline's calls run 1-5k, so short-context rates are what it actually pays.",
   "models": {
+    "gpt-6-luna": {
+      "input": 0.10, "cached_input": 0.01, "cache_write": 0.125, "output": 0.50,
+      "long_context_threshold": 272000,
+      "long_context": { "input": 0.20, "cached_input": 0.02, "cache_write": 0.25, "output": 0.75 }
+    },
     "gpt-5.6-luna": {
       "input": 0.20, "cached_input": 0.02, "cache_write": 0.25, "output": 1.20,
       "long_context_threshold": 128000,

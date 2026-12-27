@@ -827,7 +827,7 @@ npm run ledger:ingest -- --backfill-days 30    # rescan a window, ignoring the c
 npm run ledger:summarize -- --period day       # or week / month
 npm run ledger:costs -- --days 30              # what the model has cost
 npm run ledger:tool -- get_review_queue '{}'
-npm run ledger:models -- --filter 5.6          # what OPENAI_MODEL can be set to
+npm run ledger:models -- --filter luna         # what OPENAI_MODEL can be set to
 npm run ledger:purge -- --days 90              # drop old cached snippets
 npm run ledger:tools-manifest                  # the tools as a function-calling manifest
 npm run ledger:reset -- --yes                  # delete every event and source; asks first without --yes
