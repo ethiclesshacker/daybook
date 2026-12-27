@@ -3,18 +3,22 @@
 // Rides paid to the driver.
 //
 // A Rapido (or Ola, or Uber cash-to-UPI) ride produces two mails: the app's
-// receipt, which knows it was a ride, and the bank's UPI alert, which only
-// knows that ₹63 went to "Arjun Mehta K". The database's fuzzy matcher refuses
+// receipt, which knows it was a ride, and the bank's alert, which only knows
+// that ₹63 went to "Arjun Mehta K". The database's fuzzy matcher refuses
 // to join them, and it is right to in general: the names disagree, and two
 // payments with different names are usually two things. Here they are one
 // ride, so this module pairs them under rules narrow enough to be safe:
 //
-//   - one side is a ride, the other a UPI payment to someone who reads as a
-//     person (no known merchant, no shop or food words, no digits);
+//   - one side is a ride, the other money paid to someone who reads as a
+//     person (no known merchant, no shop or food words, no digits). How it was
+//     paid does not matter: UPI from an account, UPI on a credit card, a card
+//     or a bank transfer are all the same ride;
 //   - the amounts are equal to the paisa;
 //   - they are at most ten minutes apart;
 //   - exactly one candidate qualifies. Two equal payments near one ride are
-//     left alone rather than guessed between.
+//     left alone rather than guessed between;
+//   - the ride has not already taken its payment. The second of two equal
+//     payments can arrive after the first was merged.
 //
 // The ride is always kept: it knows what happened. The payment's evidence
 // (the bank, the account) moves onto it.
@@ -50,28 +54,43 @@ export function isRide(event) {
 }
 
 /**
- * Does this name read as a person rather than a business?
- * "Arjun Mehta K", "Mr TARUN BOSE P", "R Kavitha" — yes.
+ * Could this name be a person rather than a business?
+ * "Arjun Mehta K", "Mr TARUN BOSE P", "Kavitha" — yes.
  * "Lotus Stores", "Moonbeam Pizza", "9876501234" — no.
+ * One word is enough, since banks often give only a first name; an unknown
+ * one-word shop passes too, and the amount and time have to rule it out.
  */
 export function looksLikePerson(name) {
   if (!name) return false;
   const raw = String(name).trim();
   if (/\d/.test(raw) || BUSINESS_WORDS.test(raw) || isPaymentRail(raw)) return false;
   const words = raw.replace(/^(mr|mrs|ms|dr|shri|smt)\.?\s+/i, '').split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 4) return false;
+  if (words.length < 1 || words.length > 4) return false;
   if (!words.every(w => /^[A-Za-z.]+$/.test(w))) return false;
   const merchant = canonicalMerchant(raw);
   if (!merchant || merchant.category) return false;      // a known alias is a business
   return !isFoodMerchant(merchant);
 }
 
-/** Is this event a UPI payment to a person? */
+// What a bank's alert becomes, by any method. Subtypes that say what was bought
+// (an order, a restaurant bill) are left out: those are not a driver's fare. So
+// are refunds, card bills and transfers to yourself.
+const PAYMENT_SUBTYPES = {
+  purchase: new Set(['card_transaction', 'upi_payment', 'payment']),
+  food: new Set(['card_transaction', 'upi_payment']),
+  transfer: new Set(['bank_transfer', 'payment']),
+};
+
+/** Is this event money paid to a person, by any method? */
 export function isPersonPayment(event) {
-  if (!event || event.subtype !== 'upi_payment') return false;
-  if (!['purchase', 'food'].includes(event.type)) return false;
+  if (!event || !PAYMENT_SUBTYPES[event.type]?.has(event.subtype)) return false;
   if (event.data?.direction && event.data.direction !== 'debit') return false;
   return looksLikePerson(nameOf(event));
+}
+
+/** Has this ride already taken the payment to its driver? A merge leaves the driver as its merchant. */
+function isPaid(ride) {
+  return looksLikePerson(ride?.data?.merchant);
 }
 
 /**
@@ -86,6 +105,7 @@ export function pickRidePair(event, neighbours, windowMinutes = RIDE_WINDOW_MINU
   const ride = isRide(event);
   const payment = !ride && isPersonPayment(event);
   if (!ride && !payment) return null;
+  if (ride && isPaid(event)) return null;
   const amount = amountOf(event);
   const at = Date.parse(event.occurred_at);
   if (amount === null || !Number.isFinite(at)) return null;
@@ -95,7 +115,7 @@ export function pickRidePair(event, neighbours, windowMinutes = RIDE_WINDOW_MINU
     && amountOf(n) === amount
     && Math.abs(Date.parse(n.occurred_at) - at) <= windowMinutes * 60_000
     && (ride ? isPersonPayment(n) : isRide(n)));
-  if (matches.length !== 1) return null;
+  if (matches.length !== 1 || (payment && isPaid(matches[0]))) return null;
 
   const other = matches[0];
   return ride ? { target: event.id, duplicate: other.id } : { target: other.id, duplicate: event.id };

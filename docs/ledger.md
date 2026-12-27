@@ -570,12 +570,13 @@ dismissed event stays dismissed.
 
 ### Rides paid to the driver
 
-A ride paid by UPI arrives twice: the app's receipt ("Rapido — ₹63") and the
+A ride paid to the driver arrives twice: the app's receipt ("Rapido — ₹63") and the
 bank's alert ("₹63 to Arjun Mehta K"). The fuzzy matcher above refuses the
 pair because the names disagree, and in general it should. After each write,
 the pipeline pairs them itself (`src/ledger/rides.js`) only when one side is a
-ride, the other is a UPI payment to someone who reads as a person, the amounts
-are equal to the paisa, they are at most ten minutes apart, and exactly one
+ride, the other is money paid by any method (UPI, card, bank transfer) to
+someone who reads as a person, the ride has not already taken a payment, the
+amounts are equal to the paisa, they are at most ten minutes apart, and exactly one
 candidate qualifies. The ride is kept and the payment's evidence moves onto
 it. The run's `ridesPaired` counts them; a failed pairing is logged as
 `ride_pair` and never fails the run.

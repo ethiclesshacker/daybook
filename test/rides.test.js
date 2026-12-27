@@ -18,11 +18,11 @@ const upi = (over = {}) => ({
 });
 
 test('a person reads as a person, a shop does not', () => {
-  for (const name of ['Arjun Mehta K', 'Mr TARUN BOSE P', 'R Kavitha', 'Imran Ali Khan S']) {
+  for (const name of ['Arjun Mehta K', 'Mr TARUN BOSE P', 'R Kavitha', 'Imran Ali Khan S', 'Kavitha']) {
     assert.equal(looksLikePerson(name), true, name);
   }
   for (const name of ['Lotus Stores', 'Moonbeam Pizza', 'Hilltop Tech Solutions', '9876501234',
-                      'Riverbend Traders', 'Zomato Limited', 'Sunrise', null]) {
+                      'Riverbend Traders', 'Zomato Limited', 'Zomato', 'Rapido', 'Uber', null]) {
     assert.equal(looksLikePerson(name), false, String(name));
   }
 });
@@ -33,7 +33,39 @@ test('rides and payments to people are recognised', () => {
   assert.equal(isRide(ride({ subtype: 'flight', title: 'IndiGo 6E 123' })), false);
   assert.equal(isPersonPayment(upi()), true);
   assert.equal(isPersonPayment(upi({ data: { amount: 63, merchant: 'Lotus Stores' } })), false);
-  assert.equal(isPersonPayment(upi({ subtype: 'card_transaction' })), false);
+});
+
+test('how the driver was paid does not matter', () => {
+  for (const over of [
+    { subtype: 'upi_payment' }, { subtype: 'card_transaction' }, { subtype: 'payment' },
+    { type: 'transfer', subtype: 'bank_transfer' }, { type: 'transfer', subtype: 'payment' },
+    { type: 'food', subtype: 'card_transaction' },
+  ]) {
+    assert.deepEqual(pickRidePair(ride(), [upi(over)]), { target: 'ride-1', duplicate: 'upi-1' }, JSON.stringify(over));
+  }
+  assert.deepEqual(pickRidePair(ride(), [upi({ data: { amount: 63, merchant: 'Kavitha' } })]),
+    { target: 'ride-1', duplicate: 'upi-1' });
+});
+
+test('orders, refunds, card bills, own transfers and money in are not a fare', () => {
+  for (const over of [
+    { subtype: 'order' }, { subtype: 'gift_card' }, { type: 'food', subtype: 'restaurant' },
+    { type: 'transfer', subtype: 'refund' }, { type: 'transfer', subtype: 'card_bill_payment' },
+    { type: 'transfer', subtype: 'self_transfer' }, { type: 'transfer', subtype: 'credit' },
+    { data: { amount: 63, merchant: 'Arjun Mehta K', direction: 'credit' } },
+  ]) {
+    assert.equal(pickRidePair(ride(), [upi(over)]), null, JSON.stringify(over));
+  }
+});
+
+test('a ride that already took its payment does not take a second', () => {
+  const paid = ride({ data: { amount: 63, provider: 'Rapido', merchant: 'Arjun Mehta K', direction: 'debit' } });
+  const second = upi({ id: 'upi-2', data: { amount: 63, merchant: 'Nisha Rao', direction: 'debit' } });
+  assert.equal(pickRidePair(paid, [second]), null);
+  assert.equal(pickRidePair(second, [paid]), null);
+  // The app's own name as merchant is not a driver.
+  const unpaid = ride({ data: { amount: 63, merchant: 'Rapido' } });
+  assert.deepEqual(pickRidePair(second, [unpaid]), { target: 'ride-1', duplicate: 'upi-2' });
 });
 
 test('the payment to the driver folds into the ride, whichever arrives first', () => {
