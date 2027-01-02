@@ -1455,7 +1455,11 @@ const SENDER_RULES = [
                /\b(order|delivered|bill|receipt)\b/i.test(m.subject || ''),
     extract: (m) => {
       const body = `${m.subject || ''}\n${m.text || ''}`;
-      const money = pickTotalAmount(body);
+      // The basket, and the things only the body knows: which restaurant
+      // actually cooked it, whether this was a meal or a grocery run, and what
+      // was paid when the bill prints its figures without a currency.
+      const order = parseOrderItems(m);
+      const money = pickTotalAmount(body) || (order?.paid ? { amount: order.paid, currency: 'INR' } : null);
       const brand = canonicalMerchant(parseAddress(m.from?.address ? `<${m.from.address}>` : m.from).address?.split('@')[1] || m.from?.name);
       // A cancelled order is not a meal. It carries a restaurant, an order
       // number and an amount exactly like a delivered one, and read as food it
@@ -1474,10 +1478,6 @@ const SENDER_RULES = [
       if (/\b(payment failed|failed|not completed|unsuccessful)\b/i.test(m.subject || '')) return null;
 
       const platform = brand?.name ? brand : brandFromName;
-
-      // The basket, and the two things only the body knows: which restaurant
-      // actually cooked it, and whether this was a meal or a grocery run.
-      const order = parseOrderItems(m);
 
       // "Refund initiated for order #8401094000" carries the order's number,
       // so without a key of its own it matches the order's dedupe key and is

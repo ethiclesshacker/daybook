@@ -120,6 +120,11 @@ test('pickTotalAmount prefers the labelled total over the largest number', () =>
   assert.equal(pickTotalAmount(text).amount, 1299);
 });
 
+test('pickTotalAmount does not take a subtotal for the total', () => {
+  assert.equal(pickTotalAmount('Subtotal\nRs. 1,663.00\nShipping\nRs. 0.00\nTaxes\nRs. 299.34\nTotal\nRs. 1,962.34').amount, 1962.34);
+  assert.equal(pickTotalAmount('Sub-total ₹500 Tax ₹25 Total ₹525').amount, 525);
+});
+
 test('pickTotalAmount falls back to the only amount present', () => {
   assert.equal(pickTotalAmount('You spent ₹320 at Third Wave').amount, 320);
   assert.equal(pickTotalAmount('nothing here'), null);
@@ -1075,6 +1080,22 @@ test('a Swiggy bill separates the dishes from the fees charged alongside them', 
   assert.deepEqual(order.items, [
     { name: 'Corn & Cheese Burger + Veg Pizza McPuff', qty: 1, amount: 195 },
   ]);
+});
+
+test('a Swiggy bill with no rupee signs still says what was paid', () => {
+  const mail = (via, paid) => orderMail('noreply@swiggy.in', 'Your Swiggy order was delivered superfast', [
+    '179 saved on this order', 'ORDER JOURNEY', 'Paakashala', 'Order ID: 257499956138716',
+    'BILL DETAILS', 'Cheese Masala Dosa x1', '220', 'Restaurant Packaging', '20',
+    'Discount Applied (SWIGGYIT)', '- 140', 'Taxes', '9.20', `Paid Via ${via}`, paid,
+  ].join('\n\n'));
+  const read = (...args) => extractDeterministic(mail(...args), SELF).extractions[0];
+
+  const event = read('Apple Pay', '128');
+  assert.equal(event.data.amount, 128);
+  assert.equal(event.data.currency, 'INR');
+  assert.equal(event.match.amount, 128);          // what joins it to the card alert
+  // The card alert holds only part of a split payment, so no total is claimed.
+  assert.equal(read('Split Payment', '117').data.amount, undefined);
 });
 
 test('a Swiggy customisation belongs to the dish above it, not to a dish of its own', () => {

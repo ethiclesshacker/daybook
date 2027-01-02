@@ -95,6 +95,17 @@ function swiggyBillItems(lines, start) {
   return out;
 }
 
+/**
+ * What the bill says was paid: the figure after "Paid Via". Since November
+ * 2026 Swiggy prints its figures with no rupee sign, so nothing that looks for
+ * money finds one here. A split payment is left unstated: the card alert holds
+ * only its share, and two different amounts would read as two dinners.
+ */
+function swiggyPaid(lines, start) {
+  const i = lines.findIndex((l, n) => n >= start && /^paid via\b/i.test(l));
+  return i < 0 || /split/i.test(lines[i]) ? null : bareAmount(lines[i + 1]);
+}
+
 // ── Swiggy, older layout, and Swiggy Gourmet ───────────
 //
 // An "Item Name / Quantity / Price" table flattened to one cell per line. Both
@@ -219,6 +230,7 @@ export function parseOrderItems(message) {
                  || lineAfter(lines, /^ordered from:?$/i)
                  || lineAfter(lines, /^restaurant:?$/i),
         items: bill >= 0 ? swiggyBillItems(lines, bill + 1) : swiggyTableItems(lines),
+        paid: bill >= 0 ? swiggyPaid(lines, bill + 1) : null,
       };
     }
     return null;
