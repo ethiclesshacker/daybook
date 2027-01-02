@@ -26,7 +26,7 @@ import {
   isSelfPayee, ownAccountTails, alertCore,
 } from '../src/ledger/email.js';
 import { parseOrderItems, summariseItems, dishName, mealTitle, retitleForItems } from '../src/ledger/items.js';
-import { collapseParcels, visibleEvents, eventTitle, eventMerchant } from '../src/ledger/timeline.js';
+import { collapseParcels, visibleEvents, eventTitle, eventMerchant, rowText } from '../src/ledger/timeline.js';
 import { mealSlot } from '../src/ledger/taxonomy.js';
 import { parseQuickEntry, parseMealEntry, parseMealItems } from '../src/ledger/nlparse.js';
 import { buildDigest, isInflow } from '../src/ledger/summary.js';
@@ -1610,6 +1610,30 @@ test('a row reads with your name for the merchant, and falls back to the bank', 
   assert.equal(eventTitle(plain), 'Uber — ₹745');
   assert.equal(eventMerchant(plain), 'Uber');
   assert.equal(eventMerchant({ title: 'Walk', data: {} }), null);
+});
+
+test('every meal row names the dishes, then the place, whatever recorded it', () => {
+  const food = (title, data, extra = {}) => ({ type: 'food', subtype: 'card_transaction', source_type: 'email', title, data, ...extra });
+  // Dishes added on the Food page to a card alert.
+  assert.deepEqual(rowText(food('Wishvish Foods — ₹410', { merchant: 'Wishvish Foods', amount: 410, eaten_items: [{ name: 'Paper Masala Dosa', qty: 1 }] },
+    { display_title: 'TFC — ₹410', merchant_label: 'TFC' })), { title: 'Paper Masala Dosa', details: ['TFC'] });
+  // Dishes read from a receipt.
+  assert.deepEqual(rowText(food("Kapoor's Cafe — ₹226", { merchant: 'Zomato', restaurant: "Kapoor's Cafe", items: [{ name: 'Aloo Paratha', qty: 1 }] })),
+    { title: 'Aloo Paratha', details: ["Kapoor's Cafe"] });
+  // Logged by hand: the dish is not repeated.
+  const byHand = { subtype: 'meal', source_type: 'manual' };
+  assert.deepEqual(rowText(food('Christmas Cake', { items: [{ name: 'Christmas Cake', qty: 1 }] }, byHand)), { title: 'Christmas Cake', details: [] });
+  assert.deepEqual(rowText(food('Birthday dinner', { items: [{ name: 'Pasta', qty: 1 }] }, byHand)), { title: 'Pasta', details: ['Birthday dinner'] });
+  // Nothing listed yet, and a correction that removed everything.
+  assert.deepEqual(rowText(food("McDonald's — ₹394", { merchant: "McDonald's" })), { title: "McDonald's", details: ['no dishes listed'] });
+  assert.deepEqual(rowText(food('Ownly — ₹187', { merchant: 'Ownly', items: [{ name: 'Rice' }], eaten_items: [] })), { title: 'Ownly', details: ['no dishes listed'] });
+});
+
+test('other rows keep their title, and groceries are not asked for dishes', () => {
+  assert.deepEqual(rowText({ type: 'food', subtype: 'groceries', title: 'Zepto — ₹354', data: { merchant: 'Zepto' } }), { title: 'Zepto', details: [] });
+  assert.deepEqual(rowText({ type: 'food', subtype: 'card_transaction', category: 'groceries', title: 'Zepto — ₹224', data: { merchant: 'Zepto', items: [{ name: 'Chips' }] } }), { title: 'Zepto', details: ['Chips'] });
+  assert.deepEqual(rowText({ type: 'food', subtype: 'card_transaction', title: 'Diet Coke — ₹70', data: { merchant: 'Asia Seven' } }), { title: 'Diet Coke', details: ['Asia Seven'] });
+  assert.deepEqual(rowText({ type: 'purchase', title: 'Amazon — ₹99', data: { merchant: 'Amazon', items: [{ name: 'Cable' }] } }), { title: 'Amazon', details: ['Cable'] });
 });
 
 test('the digest and its questions use your name for the merchant', () => {

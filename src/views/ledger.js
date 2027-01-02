@@ -18,8 +18,7 @@ import * as api from '../ledger/api.js';
 import { COUNTS_AS, countsAs, countsAsChanges } from '../ledger/corrections.js';
 import { EVENT_TYPES, CATEGORIES, STATUSES, SOURCE_TYPES, SUBTYPES, typeMeta, statusMeta, sourceMeta, categoryMeta } from '../ledger/taxonomy.js';
 // import { parseQuickEntry } from '../ledger/nlparse.js';  // now loaded on demand, see loadParser()
-import { summariseItems } from '../ledger/items.js';
-import { visibleEvents, eventTitle, eventMerchant } from '../ledger/timeline.js';
+import { visibleEvents, eventTitle, eventMerchant, rowText } from '../ledger/timeline.js';
 import { localDateISO, amountInr } from '../ledger/normalize.js';
 import { formatTime as fmtTime, formatDayHeading, toLocalInput, dayStartISO, shiftISO } from '../ledger/dates.js';
 import { isInflow, moneyFlow } from '../ledger/summary.js';
@@ -589,16 +588,11 @@ function renderRow(event) {
   // day and can actually be compared.
   const bits = [];
   if (event.data?.origin && event.data?.destination) bits.push(`${event.data.origin} → ${event.data.destination}`);
-  const where = event.data?.restaurant || eventMerchant(event) || event.data?.place;
-  if (where && !eventTitle(event).includes(where)) bits.push(where);
+  const { title, details } = rowText(event);
+  bits.push(...details);
   // "Parcel dispatched" says nothing about whose parcel without the sender.
-  if (event.type === 'delivery' && !where && event.data?.carrier) bits.push(event.data.carrier);
+  if (event.type === 'delivery' && !eventMerchant(event) && !event.data?.place && event.data?.carrier) bits.push(event.data.carrier);
   if (event.parcel_updates) bits.push(`${event.parcel_updates} updates`);
-  // What was in the order, when the receipt listed it. On a food row this is
-  // the line worth reading: "Kapoor's Cafe" is where, "Matar Paneer Mini
-  // Thali" is what actually happened.
-  const basket = summariseItems(event.data?.items);
-  if (basket) bits.push(basket);
   const people = (event.entities || []).filter(e => e.type === 'person').map(e => e.name);
   if (people.length) bits.push(people.slice(0, 3).join(', '));
 
@@ -609,17 +603,16 @@ function renderRow(event) {
   // instead, and only the genuinely uncertain get a badge.
   const uncertain = event.status === 'inferred';
 
-  const title = stripTrailingAmount(eventTitle(event));
   // Money rows say what the money was for ("Purchase · Travel"), which is the
   // question a row answers; the subtype ("card transaction") says how it was paid.
   const spendFor = amountInr(event) !== null && moneyFlow(event) === 'spend' && event.category && event.category !== 'other'
     ? categoryMeta(event.category).label : null;
-  const typeLine = spendFor ?? (event.subtype ? event.subtype.replace(/_/g, ' ') : null);
+  const typeLine = spendFor ?? (event.subtype ? humaniseKey(event.subtype) : null);
 
   return `
     <article class="tl-item ${needsReview ? 'is-review' : ''} ${uncertain ? 'is-inferred' : ''}"
              data-id="${escapeHTML(event.id)}" ${activeTab === 'review' ? '' : 'role="button" tabindex="0"'}
-             aria-label="${escapeHTML(eventTitle(event))}">
+             aria-label="${escapeHTML(title)}">
       <div class="tl-when">
         <span class="tl-time mono">${escapeHTML(formatTime(event.occurred_at))}</span>
         <span class="tl-src" title="From ${escapeHTML(source.label)}${event.source_count > 1 ? ` · ${event.source_count} sources agree` : ''}">
@@ -647,15 +640,6 @@ function renderRow(event) {
           ${inflow ? '+' : ''}${escapeHTML(formatMoney(amount, currency))}
         </div>` : '<div class="tl-amount"></div>'}
     </article>`;
-}
-
-/**
- * Extractors put the amount in the title ("Zomato — ₹140") because a title has
- * to stand alone in a search result or a Hermes answer. In the timeline the
- * amount has its own column, so printing it twice on one row is just noise.
- */
-function stripTrailingAmount(title) {
-  return String(title).replace(/\s*[—–-]\s*[+]?[₹$€£]\s*[\d,]+(?:\.\d{1,2})?\s*$/, '').trim() || title;
 }
 
 function timelineEmptyState() {
@@ -719,7 +703,7 @@ async function openDetail(eventId) {
   const needsAttention = event.status === 'needs_review' || event.status === 'inferred';
 
   openModal({
-    title: stripTrailingAmount(eventTitle(event)),
+    title: rowText(event).title,
     icon: type.icon, iconColor: type.color,
     body: `
       <div class="lg-detail-head">
