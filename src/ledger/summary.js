@@ -379,7 +379,9 @@ export function renderDigestText(digest, { label = 'Day', timeZone = DEFAULT_TIM
     for (const item of items.slice(0, 12)) lines.push(`  - ${render(item)}`);
   };
 
-  lines.push(`${label}: ${digest.event_count} event${digest.event_count === 1 ? '' : 's'} recorded.`);
+  // No count of events: Life's heading counts the rows it draws, which leaves
+  // out weigh-ins, and two different numbers for one day read as an error.
+  lines.push(digest.event_count ? `${label}:` : `${label}: nothing recorded.`);
 
   section('Major activities', digest.major_activities, e => `${time(e.at)} ${e.title}`);
   section('Purchases', digest.purchases, e => `${e.title}${e.amount ? '' : ' (amount unknown)'}`);

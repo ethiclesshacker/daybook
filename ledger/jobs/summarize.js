@@ -32,6 +32,7 @@ Rules:
 - Use ONLY what is in the digest. Never add an event, a place, a person or an amount that is not there.
 - If the digest is thin, the summary is thin. Do not pad it.
 - When the plain rendering has Body, Weight, Energy or Activity lines, carry every number in them. If the energy balance is marked provisional, or covers only some days, say exactly that — never present it as the whole period.
+- Never say how many events there were; the page shows that beside the summary.
 - Repeat the open questions and gaps verbatim in meaning — they are the honest part.
 - Rupees in whole numbers with Indian grouping (₹1,858, never ₹94.58). Categories in plain words (food delivery, not food_delivery); never name a payment method (card_transaction, upi_payment) as what money was spent on.
 - Second person, plain language, no motivational commentary. ${maxWords} words maximum.`;
@@ -133,7 +134,7 @@ async function writeProse(ask, deterministic, digest, label, maxWords = 120) {
     job: 'summarize:prose',
     messages: [
       { role: 'system', content: prosePrompt(maxWords) },
-      { role: 'user', content: `${label}\n\nDigest (JSON):\n${JSON.stringify(digest)}\n\nPlain rendering:\n${deterministic}` },
+      { role: 'user', content: `${label}\n\nDigest (JSON):\n${JSON.stringify({ ...digest, event_count: undefined, counts_by_type: undefined })}\n\nPlain rendering:\n${deterministic}` },
     ],
   });
 

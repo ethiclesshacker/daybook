@@ -41,7 +41,7 @@ function world(events) {
     summaryStamps: async (_u, from, before) => [...w.stored.values()].filter(r => r.date >= from && r.date < before),
     eventStamps: async (_u, from, before) => w.events.filter(e => within(e.occurred_at, from, before)),
   };
-  const chat = async () => ({ ok: true, content: `Written ${++w.calls}.` });
+  const chat = async request => (w.asked = request, { ok: true, content: `Written ${++w.calls}.` });
   w.run = (options = {}) => summarize({ period: 'day', ...options }, { db, chat });
   /** Summarise one day outright, as the run on that day did. */
   w.write = async day => { await w.run({ date: day }); w.calls = 0; };
@@ -141,4 +141,13 @@ test('sameValues ignores order, ids and confidence, not values', () => {
   const stored = { food: [{ id: 'a', title: 'Idli' }, { id: 'b', title: 'Vada', confidence: 0.7 }], spend: { total: 90 } };
   assert.ok(sameValues(stored, { spend: { total: 90, note: undefined }, food: [{ id: 'c', title: 'Vada' }, { title: 'Idli' }] }));
   assert.ok(!sameValues(stored, { ...stored, spend: { total: 91 } }));
+});
+
+test('a summary is never given a count of events to repeat', async () => {
+  const w = world([event(ago(1))]);
+  await w.run({ date: ago(1) });
+  const given = w.asked.messages[1].content;
+  assert.doesNotMatch(given, /event_count|counts_by_type|\d+ events?\b/);
+  assert.match(given, /Quiet Shop order/);
+  assert.equal(w.stored.get(ago(1)).sections.event_count, 1);   // still stored
 });
