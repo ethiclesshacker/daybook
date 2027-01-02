@@ -9,11 +9,58 @@
 // A row with money on it or a question waiting is never folded away.
 // ======================================================
 
+import { mealTitle, summariseItems } from './items.js';
+import { eatenItems } from './nutrition.js';
+
 /** The title to read: with your name for the merchant, where you have one (0032). */
 export const eventTitle = event => event.display_title || event.title;
 
 /** Your name for the merchant, else the bank's. */
 export const eventMerchant = event => event.merchant_label || event.data?.merchant || null;
+
+/**
+ * Extractors put the amount in the title ("Zomato — ₹140") because a title has
+ * to stand alone in a search result or a Hermes answer. In the timeline the
+ * amount has its own column, so printing it twice on one row is just noise.
+ */
+export function stripTrailingAmount(title) {
+  return String(title).replace(/\s*[—–-]\s*[+]?[₹$€£]\s*[\d,]+(?:\.\d{1,2})?\s*$/, '').trim() || title;
+}
+
+/**
+ * What a row says: `title` is what happened, `details` are where and with what.
+ *
+ * Every meal reads the same way, whichever source it came from: the dishes,
+ * then the place. A card alert is titled with the payee, a hand-logged meal
+ * with its dish, and dishes added on the Food page live in `eaten_items`, so
+ * left to their own titles two meals side by side named different things.
+ * A meal whose dishes nobody has listed leads with the place and says so.
+ */
+export function rowText(event) {
+  const title = stripTrailingAmount(eventTitle(event));
+  const where = event.data?.restaurant || eventMerchant(event) || event.data?.place || null;
+
+  // A grocery run is shopping, not a meal. A card alert from Zepto says so only
+  // in its category.
+  const groceries = event.subtype === 'groceries' || (event.category === 'groceries' && event.subtype !== 'meal');
+  if (event.type === 'food' && !groceries) {
+    const dishes = summariseItems(eatenItems(event));
+    // With a place the title does not mention, the title is already the food.
+    if (!dishes) return { title, details: [where && !title.includes(where) ? where : 'no dishes listed'] };
+    // A title somebody typed ("Birthday dinner") is theirs, so it stays on the
+    // row. One made from the place or the basket has nothing left to add.
+    const typed = event.source_type === 'manual' || event.source_type === 'hermes';
+    const generated = [where, event.data?.merchant, dishes, mealTitle(null, event.data?.items), mealTitle(null, eatenItems(event))];
+    const own = !generated.includes(title) && (typed || !where) ? title : null;
+    return { title: dishes, details: [own, where, event.data?.not_eaten === true ? 'not eaten' : null].filter(Boolean) };
+  }
+
+  const basket = summariseItems(event.data?.items);
+  return {
+    title,
+    details: [where && !title.includes(where) ? where : null, basket !== title ? basket : null].filter(Boolean),
+  };
+}
 
 // A parcel's mails arrive within days. Past this, the same shop is a new order.
 const PARCEL_WINDOW_MS = 14 * 86_400_000;
