@@ -380,7 +380,8 @@ export function parseAmounts(text) {
 }
 
 // Words that tend to sit just before the number that actually matters.
-const TOTAL_HINT = /(order\s+total|grand\s+total|total\s+amount|amount\s+paid|net\s+payable|bill\s+total|you\s+paid|amount\s+of|transaction\s+of|purchase\s+of|payment\s+of|refund\s+of|credits?\s+of|used\s+for|debited\s+(?:by|for|with)?|charged|spent|paid|total)/gi;
+// A subtotal is not a total: a Shopify order prints it first, before tax.
+const TOTAL_HINT = /(order\s+total|grand\s+total|total\s+amount|amount\s+paid|net\s+payable|bill\s+total|you\s+paid|amount\s+of|transaction\s+of|purchase\s+of|payment\s+of|refund\s+of|credits?\s+of|used\s+for|debited\s+(?:by|for|with)?|charged|spent|paid|(?<!sub[\s-]?)total)/gi;
 
 // Words that mean "this number is NOT what you spent".
 //
